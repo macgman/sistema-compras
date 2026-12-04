@@ -49,3 +49,20 @@ Al subir: Ctrl+F5 una vez en cada PC (versión etiquetas-sync-5 / shell v17).
      aunque la ventana esté minimizada o la PC bloqueada (antes solo con la pestaña visible).
    - La pantalla de inicio muestra "Servidor de acceso listo" o "Despertando…".
    - Servidor compra-pro-security v0.3.3: se mantiene despierto de 6:00 a 22:00 (hora de México).
+
+7) VERSIÓN 3.1 — ENTREGA 1 (diseño y funciones; NO requiere cambios en Firebase)
+   Archivos nuevos: css/mejoras.css, js/mejoras.js. Ajustes en capa-web.js, modulos.js, etiquetas.js.
+   - Modo oscuro corregido en todas las pantallas (auditoría automática: de 147 textos ilegibles a 0;
+     modo claro: de 5 a 0). Etiquetas ya tiene modo oscuro.
+   - Diseño unificado: etiquetas y entradas usan el verde del sistema (antes color vino).
+   - Tablero "Atender hoy": bajo mínimo (con el mínimo de cada material), agotados, órdenes pendientes,
+     entradas y compras de hoy, siguiente folio, salidas por mes, valor por partida.
+   - Buscador Ctrl+K: además de materiales y compras, ahora vales manuales y entradas.
+   - Historial por material (línea de tiempo con saldo): botón "Historial" en inventario y en el buscador.
+   - Tablas: encabezado fijo y ordenar con clic. Inventario: botones compactos 2×2.
+   - Enter pasa al siguiente campo en las ventanas; en el último campo presiona "Agregar".
+   - Etiquetas: código de barras Code 128 opcional y "Imprimir etiquetas" en lote desde una entrada.
+   - Entradas: botón para escanear la clave con la cámara o lector.
+   - Avisos: una vez por sesión y del navegador (opcional) cuando un material llega a su mínimo.
+   - Celular: barra rápida inferior, inventario en tarjetas, ventanas a pantalla completa,
+     encabezado que ya no se sale de la pantalla.

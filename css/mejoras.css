@@ -1,0 +1,218 @@
+/* ===================================================================
+   MEJORAS v3.1 — diseño unificado, modo oscuro completo, tablas,
+   tablero de inicio, historial por material y vista para celular.
+   Se carga al final: no cambia la lógica del sistema.
+   =================================================================== */
+
+/* ---------- 1. Contraste en ambos temas ---------- */
+/* Botón amarillo: texto oscuro (el blanco sobre amarillo casi no se leía) */
+.btn-warning,.btn-warning:hover{color:#1f2937!important}
+.btn-warning i{color:#1f2937!important}
+
+/* ---------- 2. Modo oscuro: piezas que se perdían ---------- */
+html[data-theme=dark] .net-box-title,
+html[data-theme=dark] .net-box-title *{color:var(--text)!important}
+html[data-theme=dark] .net-box-sub{color:var(--muted)!important}
+html[data-theme=dark] .app-footer{background:var(--card)!important;border-color:var(--border)!important;color:var(--muted)}
+html[data-theme=dark] .app-footer b{color:var(--text)!important}
+html[data-theme=dark] .app-footer .app-footer-ver,
+html[data-theme=dark] #folio-val,
+html[data-theme=dark] #folio-display button{color:#6ee7b7!important}
+html[data-theme=dark] .venta-mode-tab{color:var(--muted)!important}
+html[data-theme=dark] .venta-mode-tab.active{color:#fff!important}
+html[data-theme=dark] .clave-meta,html[data-theme=dark] .clave-meta strong{color:var(--muted)!important}
+html[data-theme=dark] .badge-ok{background:#0f2a24!important;color:#6ee7b7!important}
+html[data-theme=dark] .badge-critical{background:#3a1519!important;color:#fca5a5!important}
+html[data-theme=dark] .badge-zero{background:#3a1519!important;color:#fecaca!important}
+html[data-theme=dark] .badge-blocked{background:#2a2238!important;color:#d8b4fe!important}
+html[data-theme=dark] .badge-unlocked{background:#0f2a24!important;color:#6ee7b7!important}
+html[data-theme=dark] small,html[data-theme=dark] .form-group small{color:var(--muted)}
+html[data-theme=dark] .modal-header h3,html[data-theme=dark] .modal h3{color:var(--text)!important}
+html[data-theme=dark] .modal-overlay .modal{background:var(--card)!important;color:var(--text)!important}
+html[data-theme=dark] a{color:#6ee7b7}
+html[data-theme=dark] #sidebar a{color:inherit}
+html[data-theme=dark] option{background:#0f1828;color:var(--text)}
+html[data-theme=dark] input[type=checkbox],html[data-theme=dark] input[type=radio]{accent-color:#10b981}
+html[data-theme=dark] input[type=date]::-webkit-calendar-picker-indicator,
+html[data-theme=dark] input[type=month]::-webkit-calendar-picker-indicator{filter:invert(.85)}
+
+/* ---------- 3. Etiquetas en modo oscuro (antes quedaban fondos blancos con letras claras) ---------- */
+html[data-theme=dark] #etq{background:var(--bg,#0b1220)!important;color:var(--text)!important}
+html[data-theme=dark] #etq .e-panel{background:var(--card)!important;border-color:var(--border)!important}
+html[data-theme=dark] #etq .e-panel h2,html[data-theme=dark] #etq .e-count,
+html[data-theme=dark] #etq .e-fsr,html[data-theme=dark] #etq .e-note,
+html[data-theme=dark] #etq .e-empty,html[data-theme=dark] #etq .e-desc-ed .e-row,
+html[data-theme=dark] #etq .e-preview .cap{color:var(--muted)!important}
+html[data-theme=dark] #etq .e-field label,html[data-theme=dark] #etq .e-chk,
+html[data-theme=dark] #etq .e-chk *,html[data-theme=dark] #etq .e-count label{color:var(--text)!important}
+html[data-theme=dark] #etq .e-search,html[data-theme=dark] #etq .e-seg button+button{border-color:var(--border)!important}
+html[data-theme=dark] #etq .e-seg{border-color:var(--border)!important}
+html[data-theme=dark] #etq .e-seg button{background:var(--card)!important;color:var(--muted)!important}
+html[data-theme=dark] #etq .e-seg button.on{background:#0f2a24!important;color:#6ee7b7!important}
+html[data-theme=dark] #etq .e-res{background:var(--card)!important;color:var(--text)!important;border-color:var(--line-2,#1b2740)!important}
+html[data-theme=dark] #etq .e-res:hover{background:#16223a!important}
+html[data-theme=dark] #etq .e-res.sel{background:#0f2a24!important}
+html[data-theme=dark] #etq .e-res .k{color:#6ee7b7!important}
+html[data-theme=dark] #etq .e-res .um{background:#0f2a24!important;color:#6ee7b7!important}
+html[data-theme=dark] #etq .e-res .st{color:#6ee7b7!important}
+html[data-theme=dark] #etq .e-res .st.z{color:#fca5a5!important}
+html[data-theme=dark] #etq mark{background:#854d0e;color:#fff}
+html[data-theme=dark] #etq .e-btn{background:#16223a!important;color:var(--text)!important;border-color:var(--border)!important}
+html[data-theme=dark] #etq .e-btn.pri{background:var(--primary,#059669)!important;border-color:var(--primary,#059669)!important;color:#fff!important}
+html[data-theme=dark] #etq .e-top .e-btn{background:transparent!important;color:#fff!important;border-color:rgba(255,255,255,.4)!important}
+html[data-theme=dark] #etq .e-desc-ed textarea{background:#0f1828!important;color:var(--text)!important;border-color:var(--border)!important}
+html[data-theme=dark] #etq .e-desc-ed .e-row button,html[data-theme=dark] #etq .e-fsr button{color:#6ee7b7!important}
+html[data-theme=dark] #etq .e-field label b{color:#6ee7b7!important}
+html[data-theme=dark] #etq .e-field label small{color:#fbbf24!important}
+html[data-theme=dark] #etq .e-preview{background:repeating-conic-gradient(#111a2b 0 25%,#0f1828 0 50%) 0 0/20px 20px!important}
+html[data-theme=dark] #etq #etqLote{background:#0f2a24!important;border-color:#14532d!important;color:var(--text)!important}
+/* la etiqueta en sí siempre en blanco y negro (es lo que se imprime) */
+html[data-theme=dark] .etq-l .lbl,html[data-theme=dark] .etq-l .lbl *{color:#000}
+html[data-theme=dark] .etq-l .lbl{background:#fff!important}
+html[data-theme=dark] .etq-l .l-bar{background:#cfcfcf!important}
+
+/* ---------- 4. Tablas: encabezado fijo y ordenar por columna ---------- */
+#content .table-wrap{max-height:calc(100vh - 210px)}
+#content .table-wrap thead th{position:sticky;top:0;z-index:3}
+#content .table-wrap thead th:not([style*="background"]){background:var(--card,#fff)}
+html[data-theme=dark] #content .table-wrap thead th{background:#16223a!important}
+th.wx-sortable{cursor:pointer;user-select:none;white-space:nowrap}
+th.wx-sortable:hover{color:var(--primary,#059669)!important}
+th.wx-sortable::after{content:'↕';opacity:.35;margin-left:6px;font-size:.85em}
+th.wx-sortable.wx-asc::after{content:'▲';opacity:.9}
+th.wx-sortable.wx-desc::after{content:'▼';opacity:.9}
+
+/* ---------- 5. Tablero de inicio ---------- */
+#wx-hoy{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin:0 0 18px}
+#wx-hoy .wx-card{background:var(--card,#fff);border:1px solid var(--line,var(--border,#e2e8f0));border-radius:16px;padding:16px 18px;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+#wx-hoy h4{margin:0 0 10px;font-size:.78rem;letter-spacing:.06em;text-transform:uppercase;color:var(--text-light,#64748b);display:flex;justify-content:space-between;align-items:center;gap:8px}
+#wx-hoy .wx-item{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:10px;cursor:pointer;border:1px solid transparent}
+#wx-hoy .wx-item:hover{background:var(--brand-soft,#ecfdf5);border-color:var(--line,#e2e8f0)}
+#wx-hoy .wx-item .wx-n{min-width:42px;height:32px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:.95rem}
+#wx-hoy .wx-item .wx-t{flex:1;font-weight:600;font-size:.9rem;color:var(--text,#0f172a)}
+#wx-hoy .wx-item .wx-go{color:var(--text-light,#64748b);font-size:.85rem}
+.wx-red{background:#fee2e2;color:#b91c1c}.wx-amber{background:#fef3c7;color:#92400e}.wx-green{background:#d1fae5;color:#065f46}.wx-blue{background:#dbeafe;color:#1e40af}.wx-gray{background:#f1f5f9;color:#334155}
+html[data-theme=dark] .wx-red{background:#3a1519;color:#fca5a5}html[data-theme=dark] .wx-amber{background:#3a2a0d;color:#fcd34d}
+html[data-theme=dark] .wx-green{background:#0f2a24;color:#6ee7b7}html[data-theme=dark] .wx-blue{background:#172554;color:#93c5fd}html[data-theme=dark] .wx-gray{background:#1e293b;color:#cbd5e1}
+#wx-hoy .wx-folio{font-size:2rem;font-weight:800;color:var(--primary-dark,#047857);letter-spacing:-.02em;line-height:1.1}
+html[data-theme=dark] #wx-hoy .wx-folio{color:#6ee7b7}
+#wx-hoy .wx-kv{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px dashed var(--line,#e2e8f0);font-size:.88rem}
+#wx-hoy .wx-kv:last-child{border-bottom:0}
+#wx-hoy .wx-kv span{color:var(--text-light,#64748b)}
+#wx-hoy .wx-kv b{color:var(--text,#0f172a);text-align:right}
+#wx-hoy .wx-bars{display:flex;align-items:flex-end;gap:8px;height:120px;padding-top:6px}
+#wx-hoy .wx-bars div{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;font-size:.72rem;color:var(--text-light,#64748b);gap:4px}
+#wx-hoy .wx-bars i{display:block;width:100%;max-width:38px;background:linear-gradient(180deg,#34d399,#059669);border-radius:6px 6px 2px 2px;min-height:2px}
+#wx-hoy .wx-bars b{font-size:.72rem;color:var(--text,#0f172a)}
+#wx-hoy .wx-row{display:flex;align-items:center;gap:8px;font-size:.84rem;padding:4px 0}
+#wx-hoy .wx-row span{flex:0 0 38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text,#0f172a)}
+#wx-hoy .wx-row .bar{flex:1;height:8px;background:var(--line,#e2e8f0);border-radius:99px;overflow:hidden}
+#wx-hoy .wx-row .bar i{display:block;height:100%;background:#059669;border-radius:99px}
+#wx-hoy .wx-row b{min-width:80px;text-align:right;color:var(--text,#0f172a)}
+#wx-hoy .wx-empty{color:var(--text-light,#64748b);font-size:.88rem;padding:10px 0;text-align:center}
+#wx-hoy .wx-link{border:0;background:none;color:var(--primary,#059669);font-weight:700;cursor:pointer;font-size:.78rem;text-transform:none;letter-spacing:0}
+html[data-theme=dark] #wx-hoy .wx-link{color:#6ee7b7}
+.wx-hist-btn{white-space:nowrap}
+
+/* ---------- 6. Historial por material ---------- */
+#wx-mod .modal{max-width:980px;width:96%;max-height:92vh;overflow:auto}
+.wx-h-head{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:6px 0 14px}
+.wx-h-head div{background:var(--brand-soft,#f0fdf4);border:1px solid var(--line,#e2e8f0);border-radius:12px;padding:10px 12px}
+.wx-h-head small{display:block;color:var(--text-light,#64748b);font-weight:600;font-size:.72rem;text-transform:uppercase;letter-spacing:.04em}
+.wx-h-head b{font-size:1.05rem;color:var(--text,#0f172a)}
+html[data-theme=dark] .wx-h-head div{background:#16223a;border-color:var(--border)}
+.wx-tl{list-style:none;margin:0;padding:0 0 0 14px;border-left:2px solid var(--line,#e2e8f0)}
+.wx-tl li{position:relative;padding:8px 10px 8px 16px;margin:0 0 6px;border-radius:10px}
+.wx-tl li:hover{background:var(--brand-soft,#f8fafc)}
+html[data-theme=dark] .wx-tl li:hover{background:#16223a}
+.wx-tl li::before{content:'';position:absolute;left:-21px;top:14px;width:12px;height:12px;border-radius:50%;background:#94a3b8;border:2px solid var(--card,#fff)}
+.wx-tl li.in::before{background:#059669}.wx-tl li.out::before{background:#ef4444}
+.wx-tl .wx-tl-top{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.wx-tl .wx-tl-q{font-weight:800;font-size:1rem}
+.wx-tl li.in .wx-tl-q{color:#059669}.wx-tl li.out .wx-tl-q{color:#dc2626}
+html[data-theme=dark] .wx-tl li.in .wx-tl-q{color:#6ee7b7}html[data-theme=dark] .wx-tl li.out .wx-tl-q{color:#fca5a5}
+.wx-tl .wx-tl-meta{color:var(--text-light,#64748b);font-size:.82rem;margin-top:2px}
+.wx-spark{width:100%;height:64px;display:block;margin:4px 0 12px}
+
+/* ---------- 7. Celular y tableta ---------- */
+#wx-qbar{display:none}
+@media (max-width:720px){
+  .stats-grid{grid-template-columns:1fr 1fr!important;gap:10px!important}
+  .stats-grid .stat-card{padding:14px!important}
+  #wr-charts{grid-template-columns:1fr!important}
+  #wx-hoy{grid-template-columns:1fr}
+  table{font-size:.84rem}
+  #content .table-wrap{max-height:none}
+  #content .table-wrap thead th{position:static}
+  .modal-overlay .modal{width:100%!important;max-width:100%!important;min-height:100%;max-height:100vh!important;border-radius:0!important;margin:0!important}
+  .btn,.btn-sm{min-height:40px}
+  input,select,textarea{font-size:16px!important} /* evita el zoom automático del iPhone */
+  html.wx-logged #content{padding-bottom:86px!important}
+  html.wx-logged #wx-qbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:115;background:var(--card,#fff);border-top:1px solid var(--line,#e2e8f0);box-shadow:0 -6px 20px rgba(15,23,42,.08);padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
+  #wx-qbar button{flex:1;border:0;background:none;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:.68rem;font-weight:700;color:var(--text-light,#64748b);padding:6px 2px;border-radius:10px;cursor:pointer}
+  #wx-qbar button i{font-size:1.15rem;color:var(--primary,#059669)}
+  #wx-qbar button:active{background:var(--brand-soft,#ecfdf5)}
+  html.nav-open #wx-qbar{display:none!important}
+}
+@media print{#wx-qbar,#wx-hoy{display:none!important}}
+
+/* recuadros informativos con fondo claro fijo */
+html[data-theme=dark] :is(.net-instruction-box,.net-room-field,.report-help,.folio-batch-note){background:#0f2a24!important;border-color:#14532d!important}
+html[data-theme=dark] :is(.net-instruction-box,.net-instruction-box *,.net-room-field label,.report-help,.report-help *){color:var(--text)!important}
+html[data-theme=dark] .net-instruction-box code{background:#16223a!important;color:#6ee7b7!important}
+
+/* textos de "vacío" un poco más oscuros para que se lean en modo claro */
+html:not([data-theme=dark]) .venta-empty{color:#64748b!important}
+
+/* encabezado: el folio nunca se parte en dos renglones y el estado de conexión se recorta */
+#folio-display{white-space:nowrap;flex:none}
+#cloud-status-text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:240px;display:inline-block;vertical-align:middle}
+
+/* inventario: botones de acción compactos; se acomodan 2 por renglón si hay espacio */
+#inv-tbody td:last-child > div{display:flex!important;flex-wrap:wrap;gap:4px!important}
+#inv-tbody td:last-child > div .btn{flex:1 1 calc(50% - 2px);min-width:0;overflow:hidden;text-overflow:ellipsis;justify-content:center;white-space:nowrap;padding:4px 5px!important;font-size:.7rem!important;min-height:0;line-height:1.3}
+#inv-tbody td:last-child > div .btn i{margin-right:3px}
+.wr-btn kbd{white-space:nowrap}
+@media (max-width:720px){#inv-tbody td:last-child{min-width:0}}
+/* reparto de columnas del inventario: más espacio a Acciones y Estado */
+@media (min-width:721px){
+  .inventario-table th:nth-child(1),.inventario-table td:nth-child(1){width:16%}
+  .inventario-table th:nth-child(2),.inventario-table td:nth-child(2){width:31%}
+  .inventario-table th:nth-child(3),.inventario-table td:nth-child(3){width:8%}
+  .inventario-table th:nth-child(4),.inventario-table td:nth-child(4){width:8%}
+  .inventario-table th:nth-child(5),.inventario-table td:nth-child(5){width:7%}
+  .inventario-table th:nth-child(6),.inventario-table td:nth-child(6){width:10%}
+  .inventario-table th:nth-child(7),.inventario-table td:nth-child(7){width:20%}
+}
+
+/* encabezado en tableta y celular: se acomoda en dos renglones en lugar de salirse de la pantalla */
+@media (max-width:1100px){
+  #topbar{flex-wrap:wrap;row-gap:8px}
+  #topbar > div{flex-wrap:wrap;row-gap:8px;min-width:0}
+  #topbar > div:last-child{margin-left:auto;gap:8px!important}
+  #cloud-status-text{max-width:150px}
+}
+@media (max-width:720px){
+  #topbar > div:last-child{width:100%;justify-content:space-between}
+  #cloud-status-text{display:none!important}
+  .wr-tools{flex-wrap:wrap;gap:6px!important}
+  .wr-btn span,.wr-btn kbd{display:none!important}
+  #folio-display{padding:5px 10px!important;font-size:.85rem}
+  #venta-mode-tabs{width:100%}
+}
+
+/* inventario en celular: cada material como tarjeta (antes la tabla quedaba aplastada) */
+@media (max-width:720px){
+  .inventario-table,.inventario-table tbody{display:block!important;width:100%!important}
+  .inventario-table thead{display:none!important}
+  .inventario-table tr{display:flex!important;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:12px 14px!important;border-bottom:1px solid var(--line,#e2e8f0)}
+  .inventario-table td,body.is-admin .inventario-table td.admin-only{display:block!important;width:auto!important;padding:0!important;border:0!important}
+  .inventario-table td:nth-child(1){flex:1 1 100%}
+  .inventario-table td:nth-child(1) .clave-meta{display:inline;margin:0 0 0 8px}
+  .inventario-table td:nth-child(2){flex:1 1 100%;font-weight:700}
+  .inventario-table td:nth-child(3)::before{content:'Unidad: ';color:var(--text-light,#64748b);font-weight:600}
+  .inventario-table td:nth-child(4)::before{content:'Precio: ';color:var(--text-light,#64748b);font-weight:600}
+  .inventario-table td:nth-child(5)::before{content:'Stock: ';color:var(--text-light,#64748b);font-weight:600}
+  .inventario-table td:nth-child(7){flex:1 1 100%;margin-top:4px}
+  #inv-tbody td:last-child > div .btn{flex:1 1 calc(50% - 4px);font-size:.8rem!important;padding:8px!important}
+}

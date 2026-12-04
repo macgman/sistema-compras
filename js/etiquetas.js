@@ -21,7 +21,7 @@ var FONTS=[['orig','Original'],["Arial,Helvetica,sans-serif",'Arial'],["'Arial B
 
 /* ---------- configuración: copia en este navegador + sincronizada en Firebase ---------- */
 var KEY='etq_cfg_compras';
-var DEF={alm:'ALMACEN ISSSTE',logo:null,size:'7x5',cw:70.4,ch:50.6,rot:false,env:'ENVASE',tipo:'master',font:'orig',bold:true,frame:true,useStock:false,autoDesc:true,fs:{d:100,a:100,t:100,u:100,e:100}};
+var DEF={alm:'ALMACEN ISSSTE',logo:null,size:'7x5',cw:70.4,ch:50.6,rot:false,env:'ENVASE',tipo:'master',font:'orig',bold:true,frame:true,barcode:false,useStock:false,autoDesc:true,fs:{d:100,a:100,t:100,u:100,e:100}};
 var cfg=JSON.parse(JSON.stringify(DEF));
 try{Object.assign(cfg,JSON.parse(localStorage.getItem(KEY)||'{}'))}catch(e){}
 var DKEY='etq_desc_compras',dOver={};try{dOver=JSON.parse(localStorage.getItem(DKEY)||'{}')||{}}catch(e){}
@@ -44,7 +44,7 @@ function saveCfg(){var ch=false;SYNC_KEYS.forEach(function(k){if(J(cfg[k])!==las
    Ruta: almacén principal → compraPro/ext/<sala>/etiquetas
          almacén nuevo     → compraPro/almacenes/<sala>/<ALM>/ext/etiquetas
    (las mismas rutas que ya permiten las reglas de Firebase para los módulos extra). */
-var SYNC_KEYS=['alm','logo','size','cw','ch','rot','env','tipo','font','bold','frame','useStock','autoDesc','fs'];
+var SYNC_KEYS=['alm','logo','size','cw','ch','rot','env','tipo','font','bold','frame','barcode','useStock','autoDesc','fs'];
 var sync={path:'',cfgRef:null,descRef:null,known:{},pending:false,timer:null,first:true,firstDesc:true,errAt:0,ok:false};
 var J=function(v){return JSON.stringify(v===undefined?null:v)};
 function fbOk(){try{return typeof firebaseReady!=='undefined'&&firebaseReady&&typeof firebaseDB!=='undefined'&&!!firebaseDB}catch(e){return false}}
@@ -129,7 +129,7 @@ function refreshControls(){
   var ae=document.activeElement,setv=function(id,v){var el=$(id);if(el&&el!==ae)el.value=v};
   setv('#etqSize',cfg.size);setv('#etqW',cfg.cw);setv('#etqH',cfg.ch);$('#etqRot').checked=!!cfg.rot;
   setv('#etqEnv',cfg.env);setv('#etqFont',cfg.font);setv('#etqAlm',cfg.alm);
-  $('#etqBold').checked=!!cfg.bold;$('#etqFrame').checked=cfg.frame!==false;$('#etqAuto').checked=cfg.autoDesc!==false;$('#etqUseStock').checked=!!cfg.useStock;
+  $('#etqBold').checked=!!cfg.bold;$('#etqFrame').checked=cfg.frame!==false;$('#etqBarcode').checked=!!cfg.barcode;$('#etqAuto').checked=cfg.autoDesc!==false;$('#etqUseStock').checked=!!cfg.useStock;
   toggleCustom();setTipo(cfg.tipo,true,true);syncFs();syncCopies();renderPreview()}
 normalizeCfg();snapLocal();
 setInterval(ensureSync,4000);
@@ -145,12 +145,12 @@ var CSS='\
 #etq{position:fixed;inset:0;z-index:9990;background:#eef1f4;color:#1d2530;display:none;flex-direction:column;font:14px/1.4 "Segoe UI",system-ui,Arial,sans-serif}\
 #etq.open{display:flex}\
 #etq *{box-sizing:border-box}\
-#etq .e-top{display:flex;align-items:center;gap:12px;padding:10px 18px;background:#7a1f3d;color:#fff}\
+#etq .e-top{display:flex;align-items:center;gap:12px;padding:10px 18px;background:var(--primary-dark,#047857);color:#fff}\
 #etq .e-top b{flex:1;font-size:16px}\
 #etq .e-btn{height:36px;border:1px solid #d9dee5;background:#fff;color:#1d2530;border-radius:8px;padding:0 14px;font-weight:600;cursor:pointer;font:inherit;font-weight:600}\
 #etq .e-btn:hover{background:#f7f8fa}\
-#etq .e-btn.pri{background:#7a1f3d;border-color:#7a1f3d;color:#fff}\
-#etq .e-btn.pri:hover{background:#9b2c51}\
+#etq .e-btn.pri{background:var(--primary-dark,#047857);border-color:var(--primary-dark,#047857);color:#fff}\
+#etq .e-btn.pri:hover{background:var(--primary,#059669)}\
 #etq .e-btn:disabled{opacity:.5;cursor:not-allowed}\
 #etq .e-top .e-btn{background:transparent;color:#fff;border-color:rgba(255,255,255,.4);height:32px}\
 #etq .e-main{flex:1;display:grid;grid-template-columns:minmax(300px,420px) 1fr;grid-template-rows:minmax(0,1fr);gap:16px;padding:16px;min-height:0}\
@@ -160,16 +160,16 @@ var CSS='\
 #etq .e-seg{display:flex;border:1px solid #d9dee5;border-radius:8px;overflow:hidden;margin-bottom:10px}\
 #etq .e-seg button{flex:1;border:0;background:#fff;height:32px;font-size:13px;font-weight:600;color:#667085;cursor:pointer}\
 #etq .e-seg button+button{border-left:1px solid #d9dee5}\
-#etq .e-seg button.on{background:#f6e9ee;color:#7a1f3d}\
+#etq .e-seg button.on{background:var(--brand-soft,#ecfdf5);color:var(--primary-dark,#047857)}\
 #etq .e-search input[type=text]{width:100%;height:40px;border:1px solid #d9dee5;border-radius:8px;padding:0 12px;font-size:15px;color:#1d2530;background:#fff}\
 #etq .e-count{font-size:12px;color:#667085;margin-top:8px;display:flex;justify-content:space-between;gap:8px}\
 #etq .e-results{flex:1;overflow:auto;min-height:0}\
 #etq .e-res{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid #eef0f3;background:#fff;padding:9px 16px;cursor:pointer;color:#1d2530}\
 #etq .e-res:hover{background:#fafbfc}\
-#etq .e-res.sel{background:#f6e9ee;box-shadow:inset 3px 0 0 #7a1f3d}\
-#etq .e-res .k{font-family:Consolas,monospace;font-size:13px;color:#7a1f3d;font-weight:700;display:flex;justify-content:space-between;align-items:center;gap:8px}\
+#etq .e-res.sel{background:var(--brand-soft,#ecfdf5);box-shadow:inset 3px 0 0 var(--primary-dark,#047857)}\
+#etq .e-res .k{font-family:Consolas,monospace;font-size:13px;color:var(--primary-dark,#047857);font-weight:700;display:flex;justify-content:space-between;align-items:center;gap:8px}\
 #etq .e-res .d{font-size:13px}\
-#etq .e-res .um{font-family:system-ui,Arial,sans-serif;font-size:11px;font-weight:600;color:#7a1f3d;background:#f6e9ee;border-radius:99px;padding:1px 8px}\
+#etq .e-res .um{font-family:system-ui,Arial,sans-serif;font-size:11px;font-weight:600;color:var(--primary-dark,#047857);background:var(--brand-soft,#ecfdf5);border-radius:99px;padding:1px 8px}\
 #etq .e-res .st{font-family:system-ui,Arial,sans-serif;font-size:11px;font-weight:600;color:#1f7a4d;margin-left:6px}\
 #etq .e-res .st.z{color:#b42318}\
 #etq mark{background:#ffe58a;color:inherit;padding:0}\
@@ -179,13 +179,13 @@ var CSS='\
 #etq .e-controls{padding:16px;display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:4px 14px;align-items:end;max-height:46vh;overflow:auto}\
 #etq .e-field{display:flex;flex-direction:column;gap:5px;margin-bottom:10px}\
 #etq .e-field label{font-size:12px;font-weight:600;color:#667085;text-transform:uppercase;letter-spacing:.04em}\
-#etq .e-field label b{color:#7a1f3d;margin-left:4px}\
+#etq .e-field label b{color:var(--primary-dark,#047857);margin-left:4px}\
 #etq .e-field input,#etq .e-field select{height:38px;border:1px solid #d9dee5;border-radius:8px;padding:0 10px;background:#fff;color:#1d2530;font:inherit}\
-#etq .e-field input[type=range]{height:24px;padding:0;border:0;background:transparent;accent-color:#7a1f3d}\
+#etq .e-field input[type=range]{height:24px;padding:0;border:0;background:transparent;accent-color:var(--primary-dark,#047857)}\
 #etq .e-field input[type=file]{height:auto;padding:6px;border:1px dashed #d9dee5}\
 #etq .e-chk{display:flex;align-items:center;gap:8px;height:38px;margin-bottom:10px;font-size:13px}\
 #etq .e-fsr{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12px;color:#667085;margin:2px 0 -2px}\
-#etq .e-fsr button{border:0;background:none;color:#7a1f3d;cursor:pointer;font-weight:600;font-size:12px}\
+#etq .e-fsr button{border:0;background:none;color:var(--primary-dark,#047857);cursor:pointer;font-weight:600;font-size:12px}\
 #etq .e-actions{grid-column:1/-1;display:flex;gap:10px;justify-content:flex-end;align-items:center;flex-wrap:wrap}\
 #etq .e-note{font-size:12px;color:#667085;flex:1}\
 #etq .e-empty{color:#667085;text-align:center;padding:40px 16px}\
@@ -193,7 +193,7 @@ var CSS='\
 #etq .e-desc-ed{grid-column:1/-1}\
 #etq .e-desc-ed textarea{width:100%;min-height:62px;border:1px solid #d9dee5;border-radius:8px;padding:8px 10px;font:inherit;font-size:14px;text-transform:uppercase;resize:vertical;color:#1d2530;background:#fffdf5}\
 #etq .e-desc-ed .e-row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:12px;color:#667085;margin-top:4px}\
-#etq .e-desc-ed .e-row button{border:0;background:none;color:#7a1f3d;cursor:pointer;font-weight:600;font-size:12px;padding:0}\
+#etq .e-desc-ed .e-row button{border:0;background:none;color:var(--primary-dark,#047857);cursor:pointer;font-weight:600;font-size:12px;padding:0}\
 #etq .e-seg.tipo{margin:0;height:38px}#etq .e-seg.tipo button{height:100%}\
 @media (max-width:820px){#etq{overflow:auto}#etq .e-main{grid-template-columns:1fr;grid-template-rows:auto}#etq .e-results{max-height:320px}#etq .e-preview{min-height:300px}}\
 /* ===== ETIQUETA (idéntica al archivo original) ===== */\
@@ -208,6 +208,8 @@ var CSS='\
 .etq-l .l-bar{flex:1;background:#cfcfcf;display:flex;align-items:center;height:calc(var(--u)*6);padding-left:calc(var(--u)*.6);min-width:0}\
 .etq-l .l-mat{font-size:calc(var(--u)*2.7);font-family:Calibri,Carlito,Arial,sans-serif;color:#333;margin-right:calc(var(--u)*5.6)}\
 .etq-l .l-num{font-size:calc(var(--u)*5.6);font-weight:700;font-family:Calibri,Carlito,Arial,sans-serif;letter-spacing:.01em;white-space:nowrap;line-height:1}\
+.etq-l .l-bc{display:flex;justify-content:center;align-items:stretch;height:calc(var(--u)*6.5);margin-top:calc(var(--u)*1.2);flex:none}\
+.etq-l .l-bc svg{height:100%;width:70%}\
 .etq-l .l-dt{text-align:center;font-size:calc(var(--u)*3.9*var(--kt,1));font-family:Calibri,Carlito,Arial,sans-serif;color:#333;margin-top:calc(var(--u)*1.7);letter-spacing:.02em}\
 .etq-l .l-desc{flex:1;display:flex;align-items:center;justify-content:center;text-align:center;min-height:0;overflow:hidden;padding:calc(var(--u)*1) calc(var(--u)*1)}\
 .etq-l .l-desc > span{display:block;width:100%;max-height:none;--fd:1;font-size:calc(var(--u)*4.6*var(--fd));font-weight:900;letter-spacing:.09em;line-height:1.55;text-transform:uppercase;word-break:normal;overflow-wrap:normal;hyphens:none}\
@@ -255,7 +257,7 @@ var HTML='\
   </div>\
   <div class="e-work">\
     <div class="e-panel e-preview etq-l" id="etqPreview"><div class="e-empty">Selecciona un material para ver la etiqueta</div></div>\
-    <div class="e-panel"><div class="e-controls">\
+    <div class="e-panel"><div class="e-field e-hide" id="etqLote" style="margin:12px 16px 0;padding:10px;border:1px solid var(--primary,#059669);border-radius:10px;background:var(--brand-soft,#ecfdf5)"></div><div class="e-controls">\
       <div class="e-field e-hide" id="etqCfgBox" style="grid-column:1/-1;border:1px solid #d9dee5;border-radius:8px;padding:12px;background:#fafbfc">\
         <div class="e-field"><label>Texto superior de la etiqueta</label><input id="etqAlm"></div>\
         <div style="font-size:12px;color:#667085;margin:-4px 0 8px" id="etqSyncInfo">Conectando con la nube…</div>\
@@ -277,6 +279,7 @@ var HTML='\
       <div class="e-field"><label>Fuente (tipo de letra)</label><select id="etqFont"></select></div>\
       <label class="e-chk"><input type="checkbox" id="etqBold"> Todo en negrita</label>\
       <label class="e-chk"><input type="checkbox" id="etqFrame"> Línea alrededor</label>\
+      <label class="e-chk" title="Agrega el código de barras (Code 128) de la clave del material"><input type="checkbox" id="etqBarcode"> Código de barras</label>\
       <div class="e-fsr"><span>TAMAÑO DE LETRA (la descripción se reduce sola si no cabe completa)</span><button type="button" id="etqFsReset">Restablecer</button></div>\
       <label class="e-chk" style="grid-column:1/-1;margin:0"><input type="checkbox" id="etqAuto"> Ajuste automático de la descripción (desmárcalo para que el control de abajo ponga el tamaño exacto)</label>\
       <div class="e-field"><label>Descripción <b id="etqV_d"></b></label><input type="range" id="etqFs_d" min="30" max="250" step="5"></div>\
@@ -291,6 +294,19 @@ var HTML='\
 
 var built=false,mode='todo',selected=null,shown=[],CAT=[],lastFit={f:1,nf:1,ku:1,ke:1,sp:1,wrap:false};
 var LOGO_DEFAULT='<svg class="logo-ph" viewBox="0 0 60 34" xmlns="http://www.w3.org/2000/svg"><rect x="1" y="1" width="58" height="32" rx="3" fill="none" stroke="#999" stroke-dasharray="3 2"/><text x="30" y="21" font-family="Arial" font-size="10" text-anchor="middle" fill="#999">LOGO</text></svg>';
+/* ---------- Código de barras Code 128 (sin librerías externas) ---------- */
+var C128='212222,222122,222221,121223,121322,131222,122213,122312,132212,221213,221312,231212,112232,122132,122231,113222,123122,123221,223211,221132,221231,213212,223112,312131,311222,321122,321221,312212,322112,322211,212123,212321,232121,111323,131123,131321,112313,132113,132311,211313,231113,231311,112133,112331,132131,113123,113321,133121,313121,211331,231131,213113,213311,213131,311123,311321,331121,312113,312311,332111,314111,221411,431111,111224,111422,121124,121421,141122,141221,112214,112412,122114,122411,142112,142211,241211,221114,413111,241112,134111,111242,121142,121241,114212,124112,124211,411212,421112,421211,212141,214121,412121,111143,111341,131141,114113,114311,411113,411311,113141,114131,311141,411131,211412,211214,211232,2331112'.split(',');
+function code128(txt){
+  txt=String(txt==null?'':txt);if(!txt)return null;
+  var codes;
+  if(/^\d+$/.test(txt)&&txt.length>=4&&txt.length%2===0){codes=[105];for(var i=0;i<txt.length;i+=2)codes.push(+txt.substr(i,2))}
+  else{codes=[104];for(var j=0;j<txt.length;j++){var c=txt.charCodeAt(j);if(c<32||c>126)return null;codes.push(c-32)}}
+  var sum=codes[0];for(var k=1;k<codes.length;k++)sum+=codes[k]*k;codes.push(sum%103);codes.push(106);
+  var x=10,bars='';
+  codes.forEach(function(cd){var w=C128[cd];for(var m=0;m<w.length;m++){var n=+w[m];if(m%2===0)bars+='<rect x="'+x+'" y="0" width="'+n+'" height="40"/>';x+=n}});
+  return '<svg viewBox="0 0 '+(x+10)+' 40" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" fill="#000">'+bars+'</svg>'}
+window.wrCode128=code128;
+function barcodeFor(item){if(!cfg.barcode)return '';var c=String(item.c||'').trim();if(!c||/^N\/?A$/i.test(c))return '';var svg=code128(c);return svg?'<div class="l-bc">'+svg+'</div>':''}
 var wrapNb=function(s){return s.replace(/\S*[-\/]\S*/g,function(m){return '<span class="nb">'+m+'</span>'})};
 
 function build(){
@@ -304,7 +320,7 @@ function build(){
   $('#etqFont').innerHTML=FONTS.map(function(x){return '<option value="'+esc(x[0])+'">'+x[1]+'</option>'}).join('');
   $('#etqSize').value=cfg.size;$('#etqW').value=cfg.cw;$('#etqH').value=cfg.ch;$('#etqRot').checked=!!cfg.rot;
   $('#etqEnv').value=cfg.env;$('#etqFont').value=cfg.font;if($('#etqFont').value!==cfg.font){cfg.font='orig';$('#etqFont').value='orig'}
-  $('#etqBold').checked=!!cfg.bold;$('#etqFrame').checked=cfg.frame!==false;$('#etqAuto').checked=cfg.autoDesc!==false;$('#etqUseStock').checked=!!cfg.useStock;$('#etqAlm').value=cfg.alm;
+  $('#etqBold').checked=!!cfg.bold;$('#etqFrame').checked=cfg.frame!==false;$('#etqBarcode').checked=!!cfg.barcode;$('#etqAuto').checked=cfg.autoDesc!==false;$('#etqUseStock').checked=!!cfg.useStock;$('#etqAlm').value=cfg.alm;
   toggleCustom();setTipo(cfg.tipo,true,true);syncFs();
 
   $('#etqClose').onclick=close;
@@ -333,6 +349,7 @@ function build(){
   $('#etqFont').addEventListener('change',function(){cfg.font=this.value;saveCfg();renderPreview()});
   $('#etqBold').addEventListener('change',function(){cfg.bold=this.checked;saveCfg();renderPreview()});
   $('#etqFrame').addEventListener('change',function(){cfg.frame=this.checked;saveCfg();renderPreview()});
+  $('#etqBarcode').addEventListener('change',function(){cfg.barcode=this.checked;saveCfg();renderPreview()});
   $('#etqUseStock').addEventListener('change',function(){cfg.useStock=this.checked;saveCfg();syncCopies()});
   ['d','a','t','u','e'].forEach(function(k){$('#etqFs_'+k).addEventListener('input',function(){cfg.fs[k]=+this.value;$('#etqV_'+k).textContent=cfg.fs[k]+'%';saveCfg('fs');renderPreview()})});
   $('#etqFsReset').onclick=function(){cfg.fs={d:100,a:100,t:100,u:100,e:100};syncFs();saveCfg('fs');renderPreview()};
@@ -397,9 +414,10 @@ function labelHTML(item,pw,ph,rot,unit){
   var inner='<div class="lbl-in'+(cfg.tipo==='ind'?' ind':'')+(cfg.frame===false?' nofr':'')+(cfg.bold?' bold':'')+(cfg.font!=='orig'?' cf':'')+'" style="--ff:'+esc(cfg.font)+';--ka:'+cfg.fs.a/100+';--kt:'+cfg.fs.t/100+';--ku:'+cfg.fs.u/100+';--ke:'+(cfg.fs.e||100)/100+'">'+
     '<div class="l-alm">'+esc(cfg.alm)+'</div>'+
     '<div class="l-head"><div class="l-logo">'+logo+'</div><div class="l-bar"><span class="l-mat">MAT.</span><span class="l-num">'+esc(item.c)+'</span></div></div>'+
+    barcodeFor(item)+
     '<div class="l-dt">DESCRIPCION</div>'+
     '<div class="l-desc"><span>'+wrapNb(esc(item===selected?curDesc():labelDesc(item)))+'</span></div>'+
-    '<div class="l-foot"><span class="l-env">'+esc($('#etqEnv').value)+'</span><span class="l-umb"><span class="l-um">U/M:</span><span class="l-umv">'+esc($('#etqUm').value)+'</span></span></div></div>';
+    '<div class="l-foot"><span class="l-env">'+esc($('#etqEnv').value)+'</span><span class="l-umb"><span class="l-um">U/M:</span><span class="l-umv">'+esc(item===selected?$('#etqUm').value:(item.um||'PIEZA'))+'</span></span></div></div>';
   var content=rot?'<div class="lbl lbl-rot" style="width:'+cw+unit+';height:'+chh+unit+';transform:translateX('+pw+unit+') rotate(90deg)">'+inner+'</div>':inner;
   return '<div class="lbl" style="width:'+pw+unit+';height:'+ph+unit+'">'+content+'</div>'}
 
@@ -473,4 +491,51 @@ function open(){
 function close(){$('#etq').classList.remove('open')}
 
 window.openEtiquetasModal=open;
+/* Abre etiquetas con un material ya elegido (desde el historial o el buscador) */
+window.openEtiquetasFor=function(pid){open();var it=CAT.filter(function(x){return String(x.id)===String(pid)})[0];if(it)setTimeout(function(){select(it)},60)};
+
+/* ---------- IMPRESIÓN EN LOTE (p. ej. todos los materiales de una entrada) ----------
+   list: [{pid, copies, qty}]. Cada etiqueta se ajusta por separado con la configuración actual. */
+var lote=null;
+function loteDraw(){
+  var box=$('#etqLote');if(!box)return;
+  if(!lote||!lote.length){box.classList.add('e-hide');box.innerHTML='';return}
+  var tot=lote.reduce(function(a,x){return a+(x.copies||0)},0);
+  box.classList.remove('e-hide');
+  box.innerHTML='<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px"><b style="flex:1">Lote: '+lote.length+' material(es) · '+tot+' etiqueta(s)</b>'+
+    '<button class="e-btn" id="etqLoteQty" type="button" title="Una etiqueta por pieza recibida">Copias = cantidad recibida</button><button class="e-btn" id="etqLoteOne" type="button">1 de cada uno</button>'+
+    '<button class="e-btn pri" id="etqLotePrint" type="button"><i class="fas fa-print"></i> Imprimir lote</button><button class="e-btn" id="etqLoteX" type="button">Quitar lote</button></div>'+
+    '<div style="max-height:150px;overflow:auto;border:1px solid var(--border,#d9dee5);border-radius:8px">'+lote.map(function(x,i){return '<div style="display:flex;gap:8px;align-items:center;padding:5px 8px;border-bottom:1px solid var(--border,#eef0f3);font-size:13px"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>'+esc(x.item.c)+'</b> · '+esc(x.item.d)+'</span><small>copias</small><input type="number" min="0" step="1" value="'+x.copies+'" data-lq="'+i+'" style="width:70px;height:30px;border:1px solid var(--border,#d9dee5);border-radius:6px;padding:0 6px"></div>'}).join('')+'</div>';
+  $$('[data-lq]',box).forEach(function(inp){inp.onchange=function(){lote[+this.dataset.lq].copies=Math.max(0,Math.min(500,parseInt(this.value)||0));loteDraw()}});
+  $('#etqLoteQty').onclick=function(){lote.forEach(function(x){x.copies=Math.max(1,Math.min(500,Math.round(x.qty||1)))});loteDraw()};
+  $('#etqLoteOne').onclick=function(){lote.forEach(function(x){x.copies=1});loteDraw()};
+  $('#etqLoteX').onclick=function(){lote=null;loteDraw()};
+  $('#etqLotePrint').onclick=printLote}
+function buildLoteHTML(){
+  var d=dims(),k=4,meas=document.createElement('div');
+  meas.className='etq-l';meas.style.cssText='position:fixed;left:-20000px;top:0;visibility:hidden';document.body.appendChild(meas);
+  var html='',n=0;
+  try{lote.forEach(function(x){if(!x.copies)return;
+    meas.innerHTML=labelHTML(x.item,+(d.pw*k).toFixed(1),+(d.ph*k).toFixed(1),d.rot,'px');
+    var lf=fit(meas),tmp=document.createElement('div');tmp.innerHTML=labelHTML(x.item,d.pw,d.ph,d.rot,'mm');
+    $$('.lbl-in',tmp).forEach(function(el){applyFit(el,lf)});
+    for(var c=0;c<x.copies&&n<1000;c++,n++)html+=tmp.innerHTML})}
+  finally{meas.remove()}
+  if(selected)renderPreview();
+  return {html:html,n:n,d:d}}
+function printLote(){
+  if(!lote||!lote.length)return;
+  var r=buildLoteHTML();
+  if(!r.n){toast('No hay etiquetas por imprimir (todas las copias en 0)','error');return}
+  $('#etq-page').textContent='@media print{@page{size:'+r.d.pw+'mm '+r.d.ph+'mm;margin:0}}';
+  $('#etq-print').innerHTML=r.html;document.body.classList.add('etq-printing');
+  setTimeout(function(){window.print();setTimeout(function(){document.body.classList.remove('etq-printing');$('#etq-page').textContent=''},500)},80)}
+window.__etqBuildLote=function(){return lote?buildLoteHTML():null};
+window.openEtiquetasLote=function(list){
+  open();
+  var miss=0;
+  lote=(list||[]).map(function(x){var it=CAT.filter(function(c){return String(c.id)===String(x.pid)})[0];if(!it){miss++;return null}return {item:it,copies:Math.max(0,parseInt(x.copies)||1),qty:Number(x.qty)||1}}).filter(Boolean);
+  if(miss)toast(miss+' material(es) ya no están en el inventario y se omitieron','warning');
+  if(lote.length)select(lote[0].item);
+  loteDraw()};
 })();

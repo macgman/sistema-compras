@@ -71,10 +71,18 @@ var items=[],sel=0;
 function collect(){items=[];document.querySelectorAll('#sidebar nav a').forEach(function(a){if(a.offsetParent!==null){var s=a.querySelector('span');items.push({t:s?s.textContent:a.textContent.trim(),i:(a.querySelector('i')||{}).className||'fas fa-arrow-right',f:function(){a.click()}})}});
   items.push({t:'Cambiar modo claro/oscuro',i:'fas fa-circle-half-stroke',f:toggleTheme},{t:'Descargar respaldo (JSON)',i:'fas fa-file-export',f:backup},{t:'Cerrar sesión',i:'fas fa-right-from-bracket',f:function(){logout()}});}
 function found(q){var r=[];if(q.length<2||typeof currentUser==='undefined'||!currentUser)return r;
-  (typeof products!=='undefined'?products:[]).some(function(p){if(r.length>=6)return true;
-    if(((p.clave||'')+' '+(p.descripcion||'')+' '+(p.partida||'')).toLowerCase().indexOf(q)>-1)r.push({t:'Material: '+String(p.descripcion||p.clave).slice(0,60)+(p.clave&&p.clave!=='N/A'?' ('+p.clave+')':''),i:'fas fa-box',f:function(){goInv(p)}});return false});
+  var words=q.split(/\s+/).filter(Boolean);
+  var hit=function(txt){txt=String(txt||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');return words.every(function(w){return txt.indexOf(w.normalize('NFD').replace(/[\u0300-\u036f]/g,''))>-1})};
+  (typeof products!=='undefined'?products:[]).some(function(p){if(r.length>=8)return true;
+    if(hit((p.clave||'')+' '+(p.descripcion||'')+' '+(p.partida||'')+' '+(p.contrato||'')))r.push({t:'Material: '+String(p.descripcion||p.clave).slice(0,60)+(p.clave&&p.clave!=='N/A'?' ('+p.clave+')':'')+' · existencia '+(Number(p.cantidad)||0),i:'fas fa-box',f:function(){if(typeof window.wrHistorial==='function')window.wrHistorial(p.id);else goInv(p)}});return false});
   var n=0;(typeof ventas!=='undefined'?ventas:[]).some(function(v){if(n>=5)return true;
     if(((v.folio||'')+' '+(v.cliente||'')).toLowerCase().indexOf(q)>-1){n++;r.push({t:'Compra '+(v.folio||'')+(v.cliente?' · '+v.cliente:''),i:'fas fa-receipt',f:function(){window.showSection('historial-ventas');setTimeout(function(){var s=$('#hv-search');if(s){s.value=v.folio||'';s.dispatchEvent(new Event('input'))}},80)}})}return false});
+  var nv=0;(typeof valesManuales!=='undefined'?valesManuales:[]).some(function(v){if(nv>=5)return true;
+    if(hit((v.folio||'')+' '+(v.trabajador||'')+' '+(v.departamento||''))){nv++;r.push({t:'Vale manual '+(v.folio||'')+(v.trabajador?' · '+v.trabajador:'')+(v.fecha?' · '+v.fecha:''),i:'fas fa-file-signature',f:function(){if(typeof viewValeManual==='function')viewValeManual(v.id)}})}return false});
+  var ex=typeof window.wrExtData==='function'?window.wrExtData():null,ne=0;
+  if(ex&&ex.entradas)Object.keys(ex.entradas).some(function(k){var e=ex.entradas[k];if(!e)return false;if(ne>=5)return true;
+    var docs=(e.items||[]).map(function(i){return (i.docTipo||'')+' '+(i.factura||'')+' '+(i.clave||'')+' '+(i.descripcion||'')}).join(' ');
+    if(hit((e.folio||'')+' '+(e.proveedor||'')+' '+(e.remision||'')+' '+docs)){ne++;r.push({t:'Entrada '+(e.folio||'')+' · '+(e.proveedor||'')+(e.fecha?' · '+e.fecha:''),i:'fas fa-dolly',f:function(){window.showSection('entradas');setTimeout(function(){window.wrViewEntrada(e.id)},80)}})}return false});
   return r}
 function draw(){var q=$('#wr-pal-in').value.toLowerCase().trim(),ul=$('#wr-pal-list');ul.innerHTML='';
   var list=items.filter(function(x){return x.t.toLowerCase().indexOf(q)>-1}).concat(found(q));if(sel>=list.length)sel=0;

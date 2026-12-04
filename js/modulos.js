@@ -306,7 +306,7 @@ function itemCapture(host,opts){
   var ID='ic'+uid();
   host.innerHTML='<div class="net-box" style="margin:12px 0"><b>Agregar material</b><div class="net-box-sub">Escribe la <b>clave</b>, la <b>descripción</b> o la <b>partida</b>: si el material ya existe aparece abajo para elegirlo y se llenan sus datos. Si no existe, se dará de alta en el inventario al guardar.</div>'+
    '<div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));align-items:end;margin-top:8px">'+
-   F('Clave','<input id="'+ID+'-clave" autocomplete="off" maxlength="60" placeholder="Clave">')+
+   F('Clave','<div style="display:flex;gap:6px"><input id="'+ID+'-clave" autocomplete="off" maxlength="60" placeholder="Clave" style="flex:1;min-width:0"><button type="button" class="btn btn-outline" id="'+ID+'-scan" title="Escanear código de barras o QR" style="flex:none;padding:0 10px"><i class="fas fa-barcode"></i></button></div>')+
    F('Partida','<input id="'+ID+'-partida" autocomplete="off" maxlength="60" placeholder="Partida">')+
    F('Contrato','<input id="'+ID+'-contrato" autocomplete="off" maxlength="80" placeholder="Contrato">')+
    F('Descripción','<input id="'+ID+'-descripcion" autocomplete="off" maxlength="400" placeholder="Descripción del material">','grid-column:span 2')+
@@ -335,15 +335,22 @@ function itemCapture(host,opts){
     var box=g('sug');
     if(!shown.length){box.style.display='none';showLink();return}
     box.innerHTML='<div style="padding:6px 10px;font-size:12px;color:#667085;border-bottom:1px solid #eef0f3">'+shown.length+(shown.length===12?'+':'')+' material(es) existente(s) · haz clic para elegir</div>'+shown.map(function(p,i){
-      return '<div data-sg="'+i+'" style="padding:7px 10px;border-bottom:1px solid #eef0f3;cursor:pointer"><b style="color:#7a1f3d">'+E(p.clave||'—')+'</b> · '+E(p.descripcion)+'<div style="font-size:12px;color:#667085">Partida: '+E(p.partida||'—')+' · Contrato: '+E(p.contrato||'—')+' · Unidad: '+E(p.unidad||'—')+' · Precio: '+money(p.precio)+' · Existencia: <b>'+(Number(p.cantidad)||0)+'</b></div></div>'}).join('');
+      return '<div data-sg="'+i+'" style="padding:7px 10px;border-bottom:1px solid #eef0f3;cursor:pointer"><b style="color:var(--primary-dark,#047857)">'+E(p.clave||'—')+'</b> · '+E(p.descripcion)+'<div style="font-size:12px;color:#667085">Partida: '+E(p.partida||'—')+' · Contrato: '+E(p.contrato||'—')+' · Unidad: '+E(p.unidad||'—')+' · Precio: '+money(p.precio)+' · Existencia: <b>'+(Number(p.cantidad)||0)+'</b></div></div>'}).join('');
     box.style.display='block';
-    Array.prototype.forEach.call(box.querySelectorAll('[data-sg]'),function(d){d.onmouseenter=function(){this.style.background='#f6e9ee'};d.onmouseleave=function(){this.style.background=''};d.onclick=function(){pick(shown[+this.dataset.sg])}});
+    Array.prototype.forEach.call(box.querySelectorAll('[data-sg]'),function(d){d.onmouseenter=function(){this.style.background='var(--brand-soft,#ecfdf5)'};d.onmouseleave=function(){this.style.background=''};d.onclick=function(){pick(shown[+this.dataset.sg])}});
     showLink()}
   ['clave','descripcion','partida'].forEach(function(f){var el=g(f);
     el.addEventListener('input',function(){drawSug(f)});
     el.addEventListener('focus',function(){if(this.value.trim())drawSug(f)});
     el.addEventListener('keydown',function(e){if(e.key==='Enter'&&shown.length&&g('sug').style.display!=='none'){e.preventDefault();pick(shown[0])}if(e.key==='Escape')g('sug').style.display='none'})});
   ['contrato','unidad'].forEach(function(f){g(f).addEventListener('input',showLink)});
+  /* lector de códigos: llena la clave y, si coincide exacto con un material, lo elige */
+  host.querySelector('#'+ID+'-scan').onclick=function(){
+    if(typeof window.wrScan!=='function'){T('El lector de códigos no está disponible','error');return}
+    window.wrScan(function(code){code=String(code||'').trim();if(!code)return;
+      linked=null;lockDesc(false);g('clave').value=code;
+      var exact=prods().filter(function(p){return nrm(p.clave)===nrm(code)});
+      if(exact.length===1){pick(exact[0]);T('Escaneado: '+exact[0].descripcion)}else{drawSug('clave');g('clave').focus();if(!exact.length)T('Clave '+code+' no está en el inventario: completa los datos para darla de alta','warning')}})};
   /* el No. factura del encabezado se copia al material mientras no se escriba uno distinto */
   var lastHead='';
   var lastTipo='';
@@ -531,7 +538,9 @@ function viewEntrada(r){
   if(!hasPerm('inventory.receipts.view')&&!hasPerm('inventory.receive')&&!hasPerm('inventory.receipts.edit')&&!hasPerm('inventory.receipts.delete')&&!isAdm()){T('No tienes permiso para consultar entradas','error');return}
   var m=mo('Detalle '+E(r.folio),card('Datos de recepción','Proveedor: <b>'+E(r.proveedor)+'</b> · RFC: '+E(r.rfc)+' · Fecha: '+E(r.fecha)+' · Documentos: <b>'+E(docsOf(r.items,r.remision))+'</b> · Almacén: '+E(r.almacen)+' · Recibió: '+E(r.recibio)+' · Referencia: '+E(r.referencia)+(r.status==='CANCELADA'?' · <b style="color:#b42318">CANCELADA</b>':''))+
   '<div id="ev-items"></div><p>Observaciones: '+E(r.notas)+'</p>'+
-  (isAdm()&&r.status!=='CANCELADA'?'<div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn btn-outline" id="ev-edit"><i class="fas fa-pen"></i> Modificar</button><button class="btn btn-danger" id="ev-del"><i class="fas fa-ban"></i> Cancelar entrada</button></div>':''),1100);
+  '<div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">'+(r.status!=='CANCELADA'&&typeof window.openEtiquetasLote==='function'?'<button class="btn btn-outline" id="ev-etq"><i class="fas fa-tags"></i> Imprimir etiquetas</button>':'')+
+  (isAdm()&&r.status!=='CANCELADA'?'<button class="btn btn-outline" id="ev-edit"><i class="fas fa-pen"></i> Modificar</button><button class="btn btn-danger" id="ev-del"><i class="fas fa-ban"></i> Cancelar entrada</button>':'')+'</div>',1100);
+  if($('#ev-etq'))$('#ev-etq').onclick=function(){m.classList.remove('open');window.openEtiquetasLote((r.items||[]).map(function(x){return {pid:x.pid,copies:1,qty:x.cantidad}}))};
   itemsTable($('#ev-items'),(r.items||[]).slice(),false);
   if($('#ev-edit'))$('#ev-edit').onclick=function(){m.classList.remove('open');editEntrada(r)};
   if($('#ev-del'))$('#ev-del').onclick=function(){m.classList.remove('open');cancelEntrada(r)};
@@ -674,6 +683,9 @@ function auAct(){var a=this.getAttribute('data-au');
 /* ---------- Cambio de almacén: soltar y volver a conectar los datos extra ---------- */
 window.wrExtDetach=function(){try{NAMES.forEach(function(n){try{ref(n).off()}catch(e){}})}catch(e){}on=false;NAMES.forEach(function(n){ext[n]={}})};
 window.wrExtAttach=function(){load();listen();refresh()};
+/* lectura para el tablero y el buscador general */
+window.wrExtData=function(){return ext};
+window.wrViewEntrada=function(id){var r=ext.entradas&&ext.entradas[id];if(r)viewEntrada(r)};
 /* ---------- Arranque ---------- */
 function init(){mkNav();mkSection('stock-minimo','');mkSection('ordenes','');mkSection('entradas','');mkSection('seguridad','')}
 init();load();
