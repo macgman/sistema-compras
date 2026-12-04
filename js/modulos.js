@@ -248,17 +248,17 @@ function rEntradas(){
   var canNew=hasPerm('inventory.receive'),canView=hasPerm('inventory.receipts.view')||hasPerm('inventory.receipts.edit')||hasPerm('inventory.receipts.delete')||canNew;
   var records=Object.keys(ext.entradas||{}).map(function(k){return ext.entradas[k]}).filter(Boolean).sort(function(a,b){return String(b.fecha||'').localeCompare(String(a.fecha||''))||Number(b.createdAt||0)-Number(a.createdAt||0)});
   s.innerHTML=card('<i class="fas fa-dolly" style="color:#059669"></i> Entradas de materiales por remisión',
-    'Registra materiales recibidos directamente del proveedor, aunque no exista una orden de compra. Cada partida actualiza existencias y genera su movimiento de ENTRADA en el Kardex con costo promedio.')+
+    'Registra materiales recibidos del proveedor con clave, partida, contrato, descripción, unidad, precio, cantidad y documento (factura o remisión). Cada material queda enlazado al inventario: al registrar, modificar, quitar o cancelar se ajustan existencias y Kardex. Solo el administrador puede modificar o cancelar.')+
    '<div class="toolbar" style="gap:8px;flex-wrap:wrap"><div style="flex:1"></div>'+
    (canNew?'<button class="btn btn-primary" id="ent-new"><i class="fas fa-plus"></i> Nueva entrada</button>':'')+
    (canView&&hasPerm('reports.export')?'<button class="btn btn-outline" id="ent-xls"><i class="fas fa-file-excel"></i> Excel</button>':'')+'</div>'+
    '<div class="toolbar" style="gap:8px;flex-wrap:wrap"><div class="search-box" style="flex:2;min-width:220px"><i class="fas fa-search"></i><input id="ent-q" placeholder="Buscar folio, remisión, proveedor, clave, descripción o partida..." value="'+E(entFilter)+'"></div></div>'+
-   '<div class="table-wrap"><table><thead><tr><th>Entrada</th><th>Fecha</th><th>Proveedor</th><th>Remisión</th><th>Materiales</th><th>Unidades</th><th>Total</th><th>Recibió</th><th></th></tr></thead><tbody id="ent-body"></tbody></table></div>';
+   '<div class="table-wrap"><table><thead><tr><th>Entrada</th><th>Fecha</th><th>Proveedor</th><th>Factura / remisión</th><th>Materiales</th><th>Unidades</th><th>Total</th><th>Recibió</th><th></th></tr></thead><tbody id="ent-body"></tbody></table></div>';
   var draw=function(){
     var q=entFilter.toLowerCase();
-    var rows=records.filter(function(r){var all=[r.folio,r.fecha,r.proveedor,r.remision,r.recibio,(r.items||[]).map(function(i){return [i.clave,i.descripcion,i.partida].join(' ')}).join(' ')].join(' ').toLowerCase();return !q||all.indexOf(q)>-1});
+    var rows=records.filter(function(r){var all=[r.folio,r.fecha,r.proveedor,r.remision,r.factura,r.recibio,(r.items||[]).map(function(i){return [i.clave,i.descripcion,i.partida,i.contrato,i.factura].join(' ')}).join(' ')].join(' ').toLowerCase();return !q||all.indexOf(q)>-1});
     $('#ent-body').innerHTML=rows.map(function(r){var qty=(r.items||[]).reduce(function(a,i){return a+(Number(i.cantidad)||0)},0),total=(r.items||[]).reduce(function(a,i){return a+(Number(i.cantidad)||0)*(Number(i.costo)||0)},0);
-      return '<tr style="'+(r.status==='CANCELADA'?'opacity:.55;text-decoration:line-through':'')+'"><td><b>'+E(r.folio)+'</b>'+(r.status==='CANCELADA'?' <small>(CANCELADA)</small>':'')+'</td><td>'+E(r.fecha)+'</td><td>'+E(r.proveedor)+'</td><td>'+E(r.remision)+'</td><td>'+((r.items||[]).length)+'</td><td>'+qty+'</td><td>'+money(total)+'</td><td>'+E(r.recibio)+'</td><td><button class="btn btn-outline btn-sm" data-ent-view="'+E(r.id)+'" title="Ver detalle"><i class="fas fa-eye"></i></button>'+(r.status!=='CANCELADA'&&hasPerm('inventory.receipts.edit')?' <button class="btn btn-outline btn-sm" data-ent-edit="'+E(r.id)+'" title="Modificar"><i class="fas fa-pen"></i></button>':'')+(r.status!=='CANCELADA'&&hasPerm('inventory.receipts.delete')?' <button class="btn btn-danger btn-sm" data-ent-del="'+E(r.id)+'" title="Cancelar entrada"><i class="fas fa-trash"></i></button>':'')+'</td></tr>'}).join('')||'<tr><td colspan="9" style="text-align:center;padding:20px">No hay entradas que coincidan</td></tr>';
+      return '<tr style="'+(r.status==='CANCELADA'?'opacity:.55;text-decoration:line-through':'')+'"><td><b>'+E(r.folio)+'</b>'+(r.status==='CANCELADA'?' <small>(CANCELADA)</small>':'')+'</td><td>'+E(r.fecha)+'</td><td>'+E(r.proveedor)+'</td><td>'+E(docsOf(r.items,r.remision))+'</td><td>'+((r.items||[]).length)+'</td><td>'+qty+'</td><td>'+money(total)+'</td><td>'+E(r.recibio)+'</td><td><button class="btn btn-outline btn-sm" data-ent-view="'+E(r.id)+'" title="Ver detalle"><i class="fas fa-eye"></i></button>'+(r.status!=='CANCELADA'&&isAdm()?' <button class="btn btn-outline btn-sm" data-ent-edit="'+E(r.id)+'" title="Modificar"><i class="fas fa-pen"></i></button>':'')+(r.status!=='CANCELADA'&&isAdm()?' <button class="btn btn-danger btn-sm" data-ent-del="'+E(r.id)+'" title="Cancelar entrada"><i class="fas fa-trash"></i></button>':'')+'</td></tr>'}).join('')||'<tr><td colspan="9" style="text-align:center;padding:20px">No hay entradas que coincidan</td></tr>';
     Array.prototype.forEach.call(document.querySelectorAll('[data-ent-view]'),function(b){b.onclick=function(){viewEntrada(ext.entradas[this.dataset.entView])}});
     Array.prototype.forEach.call(document.querySelectorAll('[data-ent-edit]'),function(b){b.onclick=function(){editEntrada(ext.entradas[this.dataset.entEdit])}});
     Array.prototype.forEach.call(document.querySelectorAll('[data-ent-del]'),function(b){b.onclick=function(){cancelEntrada(ext.entradas[this.dataset.entDel])}});
@@ -268,132 +268,280 @@ function rEntradas(){
   if($('#ent-xls'))$('#ent-xls').onclick=exportEntradas;
   draw();
 }
+/* ===== ENTRADAS POR REMISIÓN v2 =====
+   Cada material lleva: clave, partida, contrato, descripción, unidad, precio, cantidad que entra y No. de factura o remisión.
+   Al escribir clave, descripción o partida se sugieren los materiales que ya existen en el inventario.
+   Cada renglón queda ENLAZADO a su material del inventario (pid): al registrar, modificar, quitar o cancelar,
+   las existencias y el Kardex se ajustan. Solo el administrador puede modificar, quitar o cancelar. */
+function isAdm(){try{return !!(typeof currentUser!=='undefined'&&currentUser&&(currentUser.role==='admin'||currentUser.role==='master'))}catch(e){return false}}
+function nrm(s){return String(s==null?'':s).normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().replace(/\s+/g,' ').trim()}
+function fx(s){s=String(s==null?'':s).trim();try{return typeof fixTextForExcel==='function'?fixTextForExcel(s):s}catch(e){return s}}
+function prods(){return typeof products!=='undefined'&&Array.isArray(products)?products:[]}
+function pidOf(p){return String(p.id!=null?p.id:p.clave)}
+function findPid(pid){return prods().find(function(z){return pidOf(z)===String(pid)})}
+function refreshInv(){['renderInventario','renderDashboard','renderMovimientos','renderKardex'].forEach(function(f){try{if(typeof window[f]==='function')window[f]()}catch(e){}})}
+function newProductId(){var ids={};prods().forEach(function(p){ids[String(p.id)]=1});var id=Date.now();while(ids[String(id)])id++;return id}
+var DESC_FIELDS=['clave','partida','contrato','descripcion','unidad'];
+/* tipo del documento de cada material: Factura o Remisión */
+var DOC_TIPOS=['Factura','Remisión'];
+function docTipoOf(x){return x&&x.docTipo==='Remisión'?'Remisión':'Factura'}
+function docOpts(sel){return DOC_TIPOS.map(function(t){return '<option'+(t===sel?' selected':'')+'>'+t+'</option>'}).join('')}
+function docText(x){return x&&x.factura?docTipoOf(x)+' '+x.factura:''}
+/* documentos de una entrada (de sus materiales); las entradas anteriores conservan su No. de remisión */
+function docsOf(items,legacyRem){var d=(items||[]).map(docText).filter(function(v,i,a){return v&&a.indexOf(v)===i});if(!d.length&&legacyRem)d=['Remisión '+legacyRem];return d.join(', ')}
+var ITEM_LABELS={clave:'Clave',partida:'Partida',contrato:'Contrato',descripcion:'Descripción',unidad:'Unidad',costo:'Precio',cantidad:'Cantidad que entra',factura:'No. de factura o remisión'};
+
+/* Busca materiales existentes según el campo que se está escribiendo */
+function suggest(field,q){
+  q=nrm(q);if(!q)return[];
+  var words=q.split(' '),qd=q.replace(/\D/g,'');
+  var r=prods().filter(function(p){
+    if(field==='clave'){var c=nrm(p.clave);return c.indexOf(q)>-1||(qd.length>=3&&String(p.clave||'').replace(/\D/g,'').indexOf(qd)>-1)}
+    if(field==='partida')return nrm(p.partida).indexOf(q)>-1;
+    var d=nrm(p.descripcion);return words.every(function(w){return d.indexOf(w)>-1})});
+  return r.slice(0,12)}
+
+/* Formulario de captura de un material (se usa en Nueva entrada y en Modificar). onAdd(item) recibe el renglón. */
+function itemCapture(host,opts){
+  var ID='ic'+uid();
+  host.innerHTML='<div class="net-box" style="margin:12px 0"><b>Agregar material</b><div class="net-box-sub">Escribe la <b>clave</b>, la <b>descripción</b> o la <b>partida</b>: si el material ya existe aparece abajo para elegirlo y se llenan sus datos. Si no existe, se dará de alta en el inventario al guardar.</div>'+
+   '<div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));align-items:end;margin-top:8px">'+
+   F('Clave','<input id="'+ID+'-clave" autocomplete="off" maxlength="60" placeholder="Clave">')+
+   F('Partida','<input id="'+ID+'-partida" autocomplete="off" maxlength="60" placeholder="Partida">')+
+   F('Contrato','<input id="'+ID+'-contrato" autocomplete="off" maxlength="80" placeholder="Contrato">')+
+   F('Descripción','<input id="'+ID+'-descripcion" autocomplete="off" maxlength="400" placeholder="Descripción del material">','grid-column:span 2')+
+   F('Unidad','<input id="'+ID+'-unidad" list="'+ID+'-ul" autocomplete="off" maxlength="40" placeholder="PIEZA"><datalist id="'+ID+'-ul"><option>PIEZA</option><option>CAJA</option><option>PAQUETE</option><option>FRASCO</option><option>SOBRE</option><option>ROLLO</option><option>LITRO</option><option>JUEGO</option><option>TUBO</option><option>BOLSA</option><option>ENVASE</option></datalist>')+
+   F('Precio','<input type="number" id="'+ID+'-costo" min="0" step="0.01" placeholder="0.00">')+
+   F('Cantidad que entra','<input type="number" id="'+ID+'-cantidad" min="1" step="1" value="1">')+
+   F('Documento (factura o remisión)','<div style="display:flex;gap:6px"><select id="'+ID+'-doctipo" style="width:auto;flex:none">'+docOpts('Factura')+'</select><input id="'+ID+'-factura" maxlength="80" placeholder="Número" style="flex:1;min-width:0"></div>','grid-column:span 2')+
+   '<button class="btn btn-primary" id="'+ID+'-add" type="button"><i class="fas fa-plus"></i> Agregar</button></div>'+
+   '<div id="'+ID+'-link" style="font-size:13px;margin-top:6px"></div>'+
+   '<div id="'+ID+'-sug" style="display:none;border:1px solid #d9dee5;border-radius:8px;max-height:260px;overflow:auto;margin-top:6px;background:#fff"></div></div>';
+  var g=function(f){return host.querySelector('#'+ID+'-'+f)},linked=null,shown=[];
+  /* Usuarios que no son administradores no cambian los datos de un material existente */
+  function lockDesc(on){DESC_FIELDS.forEach(function(f){var el=g(f);el.readOnly=!!on&&!isAdm();el.style.background=on&&!isAdm()?'#f3f4f6':''})}
+  function showLink(){
+    var b=g('link');
+    if(linked){b.innerHTML='<span style="color:#059669;font-weight:700"><i class="fas fa-link"></i> Material existente</span> · existencia actual: <b>'+(Number(linked.cantidad)||0)+'</b> '+E(linked.unidad||'')+(isAdm()?' <small>(como administrador, si cambias clave, partida, contrato, descripción o unidad también se actualiza en el inventario)</small>':'')+' · <a href="#" id="'+ID+'-unl" style="color:#b42318">quitar enlace (dar de alta como nuevo)</a>';
+      host.querySelector('#'+ID+'-unl').onclick=function(e){e.preventDefault();linked=null;lockDesc(false);showLink()}}
+    else{var any=DESC_FIELDS.some(function(f){return g(f).value.trim()});b.innerHTML=any?'<span style="color:#b54708;font-weight:700"><i class="fas fa-circle-plus"></i> Material nuevo</span> · se dará de alta en el inventario al guardar':''}}
+  function pick(p){linked=p;
+    DESC_FIELDS.forEach(function(f){g(f).value=p[f]==null?'':String(p[f])});
+    if(!g('costo').value||Number(g('costo').value)===0)g('costo').value=Number(p.precio)||0;
+    g('sug').style.display='none';lockDesc(true);showLink();g('cantidad').focus();g('cantidad').select()}
+  function drawSug(field){
+    if(linked){g('sug').style.display='none';return}
+    shown=suggest(field,g(field).value);
+    var box=g('sug');
+    if(!shown.length){box.style.display='none';showLink();return}
+    box.innerHTML='<div style="padding:6px 10px;font-size:12px;color:#667085;border-bottom:1px solid #eef0f3">'+shown.length+(shown.length===12?'+':'')+' material(es) existente(s) · haz clic para elegir</div>'+shown.map(function(p,i){
+      return '<div data-sg="'+i+'" style="padding:7px 10px;border-bottom:1px solid #eef0f3;cursor:pointer"><b style="color:#7a1f3d">'+E(p.clave||'—')+'</b> · '+E(p.descripcion)+'<div style="font-size:12px;color:#667085">Partida: '+E(p.partida||'—')+' · Contrato: '+E(p.contrato||'—')+' · Unidad: '+E(p.unidad||'—')+' · Precio: '+money(p.precio)+' · Existencia: <b>'+(Number(p.cantidad)||0)+'</b></div></div>'}).join('');
+    box.style.display='block';
+    Array.prototype.forEach.call(box.querySelectorAll('[data-sg]'),function(d){d.onmouseenter=function(){this.style.background='#f6e9ee'};d.onmouseleave=function(){this.style.background=''};d.onclick=function(){pick(shown[+this.dataset.sg])}});
+    showLink()}
+  ['clave','descripcion','partida'].forEach(function(f){var el=g(f);
+    el.addEventListener('input',function(){drawSug(f)});
+    el.addEventListener('focus',function(){if(this.value.trim())drawSug(f)});
+    el.addEventListener('keydown',function(e){if(e.key==='Enter'&&shown.length&&g('sug').style.display!=='none'){e.preventDefault();pick(shown[0])}if(e.key==='Escape')g('sug').style.display='none'})});
+  ['contrato','unidad'].forEach(function(f){g(f).addEventListener('input',showLink)});
+  /* el No. factura del encabezado se copia al material mientras no se escriba uno distinto */
+  var lastHead='';
+  var lastTipo='';
+  function syncFactura(){if(!opts.factura)return;var h=opts.factura();if(!g('factura').value.trim()||g('factura').value.trim()===lastHead)g('factura').value=h;lastHead=h;
+    if(opts.docTipo){var t=opts.docTipo();if(!lastTipo||g('doctipo').value===lastTipo)g('doctipo').value=t;lastTipo=t}}
+  if(opts.facturaInput)opts.facturaInput.addEventListener('input',syncFactura);
+  if(opts.docTipoInput)opts.docTipoInput.addEventListener('change',syncFactura);
+  syncFactura();
+  function reset(){linked=null;lockDesc(false);['clave','partida','contrato','descripcion','unidad','costo'].forEach(function(f){g(f).value=''});g('cantidad').value='1';g('factura').value='';syncFactura();g('sug').style.display='none';showLink()}
+  g('add').onclick=function(){
+    if(!g('factura').value.trim())syncFactura();
+    var x={};DESC_FIELDS.concat(['factura']).forEach(function(f){x[f]=fx(g(f).value)});x.docTipo=g('doctipo').value==='Remisión'?'Remisión':'Factura';
+    x.costo=Number(g('costo').value);x.cantidad=Number(g('cantidad').value);
+    if(!x.clave||!x.descripcion||!x.unidad){T('Captura al menos clave, descripción y unidad','error');return}
+    if(!Number.isFinite(x.costo)||x.costo<0||g('costo').value===''){T('Captura un precio válido (puede ser 0)','error');return}
+    if(!Number.isFinite(x.cantidad)||x.cantidad<=0){T('La cantidad que entra debe ser mayor a cero','error');return}
+    if(!x.factura){T('Captura el número de '+(x.docTipo==='Remisión'?'remisión':'factura'),'error');return}
+    if(!linked){ /* si ya existe un material idéntico, se enlaza en lugar de duplicarlo */
+      var same=prods().find(function(p){return nrm(p.clave)===nrm(x.clave)&&nrm(p.descripcion)===nrm(x.descripcion)});
+      if(same){linked=same;T('Ese material ya existe en el inventario: se enlazó al existente')}}
+    if(!linked&&!(isAdm()||hasPerm('inventory.create'))){T('El material no existe en el inventario y no tienes permiso para darlo de alta. Elige uno existente o pide al administrador.','error');return}
+    if(linked){x.pid=pidOf(linked);if(!isAdm())DESC_FIELDS.forEach(function(f){x[f]=String(linked[f]==null?'':linked[f])})}else{x.pid=null;x.nuevo=true}
+    opts.onAdd(x);reset();g('clave').focus()};
+  showLink();
+  return {reset:reset}}
+
+/* Tabla de renglones. editable=true: el administrador edita cualquier campo y puede quitar renglones */
+function itemsTable(host,list,editable,onChange){
+  if(!document.getElementById('ent-it-css')){var st=document.createElement('style');st.id='ent-it-css';st.textContent='table.ent-it th,table.ent-it td{padding:6px 5px!important;font-size:12.5px;white-space:nowrap}table.ent-it th{font-size:11px!important}';document.head.appendChild(st)}
+  function draw(){
+    var tot=list.reduce(function(a,x){return a+(Number(x.cantidad)||0)*(Number(x.costo)||0)},0);
+    var cell=function(x,i,f,type,w){
+      if(!editable)return E(x[f]);
+      var linkedLocked=x.pid&&!isAdm()&&DESC_FIELDS.indexOf(f)>-1;
+      return '<input data-it="'+i+'" data-f="'+f+'" '+(type?'type="'+type+'" min="'+(f==='cantidad'?'1':'0')+'" step="'+(f==='cantidad'?'1':'0.01')+'"':'')+' value="'+E(x[f])+'" title="'+E(x[f])+'" style="width:'+w+'px;padding:3px 5px;font-size:12.5px'+(linkedLocked?';background:#f3f4f6" readonly':'"')+'>'};
+    host.innerHTML='<div class="table-wrap"><table class="ent-it"><thead><tr><th>Clave</th><th>Partida</th><th>Contrato</th><th>Descripción</th><th>Unidad</th><th>Precio</th><th>Cantidad</th><th>Factura / remisión</th><th>Importe</th><th>Inventario</th>'+(editable?'<th></th>':'')+'</tr></thead><tbody>'+
+     (list.map(function(x,i){var p=x.pid?findPid(x.pid):null;
+       var inv=x.pid?(p?'<span style="color:#059669" title="Enlazado al inventario"><i class="fas fa-link"></i> '+(Number(p.cantidad)||0)+'</span>':'<span style="color:#b42318">no encontrado</span>'):'<span style="color:#b54708">nuevo</span>';
+       return '<tr><td>'+cell(x,i,'clave','',95)+'</td><td>'+cell(x,i,'partida','',62)+'</td><td>'+cell(x,i,'contrato','',70)+'</td><td>'+cell(x,i,'descripcion','',210)+'</td><td>'+cell(x,i,'unidad','',64)+'</td><td>'+(editable?cell(x,i,'costo','number',70):money(x.costo))+'</td><td>'+(editable?cell(x,i,'cantidad','number',62):E(x.cantidad))+'</td><td>'+(editable?'<select data-it="'+i+'" data-f="docTipo" style="width:auto;padding:3px 4px;font-size:12.5px">'+docOpts(docTipoOf(x))+'</select> '+cell(x,i,'factura','',80):E(docText(x)))+'</td><td>'+money((Number(x.cantidad)||0)*(Number(x.costo)||0))+'</td><td>'+inv+'</td>'+
+        (editable?'<td><button class="btn btn-danger btn-sm" data-itdel="'+i+'" title="Quitar este material"><i class="fas fa-trash"></i></button></td>':'')+'</tr>'}).join('')||'<tr><td colspan="11" style="text-align:center;padding:16px">Agrega al menos un material</td></tr>')+
+     '</tbody></table></div><div style="text-align:right;font-weight:800;padding:10px">Total: '+money(tot)+'</div>';
+    Array.prototype.forEach.call(host.querySelectorAll('[data-it]'),function(inp){inp.onchange=function(){var x=list[+this.dataset.it],f=this.dataset.f;
+      if(f==='docTipo'){x.docTipo=this.value==='Remisión'?'Remisión':'Factura'}
+      else if(f==='cantidad'||f==='costo'){var n=Number(this.value);if(!Number.isFinite(n)||n<0||(f==='cantidad'&&n<=0)){T(f==='cantidad'?'La cantidad debe ser mayor a cero (para quitarlo usa el bote de basura)':'Precio no válido','error');this.value=x[f];return}x[f]=n}
+      else{var v=fx(this.value);if(!v&&f!=='partida'&&f!=='contrato'){T(ITEM_LABELS[f]+' no puede quedar vacío','error');this.value=x[f];return}x[f]=v}
+      draw();if(onChange)onChange()}});
+    Array.prototype.forEach.call(host.querySelectorAll('[data-itdel]'),function(b){b.onclick=function(){list.splice(+this.dataset.itdel,1);draw();if(onChange)onChange()}});
+  }
+  draw();return {draw:draw}}
+
+/* Da de alta o enlaza y suma al inventario un renglón (alta nueva o agregado en modificación) */
+function ingresarRenglon(x,rec,now){
+  var p=x.pid?findPid(x.pid):null;
+  if(x.pid&&!p)throw new Error('El material '+x.clave+' ya no existe en el inventario');
+  if(!p){p={id:newProductId(),clave:x.clave,descripcion:x.descripcion,unidad:x.unidad,precio:Number(x.costo)||0,cantidad:0,factura:x.factura,partida:x.partida,contrato:x.contrato,fecha_entrada:rec.fecha,bloqueado:false,updatedAt:now};
+    products.push(p);x.pid=pidOf(p);x.nuevo=true}
+  else if(isAdm())DESC_FIELDS.forEach(function(f){if(x[f]!=null&&String(x[f]).trim()!=='')p[f]=x[f]});
+  var before=Number(p.cantidad)||0;p.cantidad=before+Number(x.cantidad);p.precio=Number(x.costo)||0;p.factura=x.factura||rec.factura||'';p.fecha_entrada=rec.fecha;p.updatedAt=now;
+  addMov('ENTRADA',p.id,x.cantidad,'Entrada de material'+(x.factura?' · '+docText(x):'')+(rec.proveedor?' · '+rec.proveedor:''),rec.folio,'',{stockBefore:before,fecha_factura:rec.fecha,unitCost:Number(x.costo)||0,partida:x.partida,contrato:x.contrato,clave:x.clave,desc:x.descripcion,kardexSource:'ENTRADA_REMISION'});
+  return p}
+
 function openEntrada(){
   if(!hasPerm('inventory.receive')){T('No tienes permiso para registrar entradas de materiales','error');return}
-  var P=typeof products!=='undefined'?products:[];
-  entDraft=[];entSearch='';
+  entDraft=[];
   var provOpts=Object.keys(ext.prov||{}).map(function(k){return '<option>'+E(ext.prov[k].nombre)+'</option>'}).join('');
   var m=mo('Nueva entrada por remisión',
    '<div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr))">'+
    F('Proveedor / razón social','<input id="en-prov" list="en-prov-list" maxlength="160" placeholder="Nombre del proveedor"><datalist id="en-prov-list">'+provOpts+'</datalist>')+
    F('RFC del proveedor','<input id="en-rfc" maxlength="20" placeholder="RFC">')+
-   F('No. de remisión','<input id="en-rem" maxlength="80" required placeholder="Folio de remisión">')+
    F('Fecha de remisión','<input type="date" id="en-fecha" value="'+today()+'">')+
-   F('Factura (opcional)','<input id="en-factura" maxlength="80" placeholder="No. de factura">')+
+   F('Documento (se copia a cada material)','<div style="display:flex;gap:6px"><select id="en-doctipo" style="width:auto;flex:none">'+docOpts('Factura')+'</select><input id="en-factura" maxlength="80" placeholder="Número" style="flex:1;min-width:0"></div>')+
    F('Almacén / ubicación','<input id="en-almacen" maxlength="100" value="Almacén general">')+
    F('Recibió','<input id="en-recibio" maxlength="100" value="'+E(who())+'">')+
    F('Referencia / orden relacionada (opcional)','<input id="en-ref" maxlength="100" placeholder="Sin orden de compra">')+
-   '</div><div class="net-box" style="margin:12px 0"><b>Agregar materiales</b><div class="net-box-sub">Busca por clave, descripción, partida, contrato o unidad. Selecciona un material del catálogo y agrega la cantidad y costo unitario recibido.</div>'+
-   '<div class="form-grid" style="grid-template-columns:minmax(220px,2fr) minmax(90px,1fr) minmax(110px,1fr) auto;align-items:end">'+
-   F('Buscar material','<input id="en-search" list="en-products" placeholder="Clave, descripción, partida..."><datalist id="en-products">'+P.map(function(p,i){return '<option value="'+E([p.clave,p.descripcion,p.partida,p.contrato].filter(Boolean).join(' — '))+'" data-index="'+i+'"></option>'}).join('')+'</datalist>')+
-   F('Cantidad','<input type="number" id="en-qty" min="0.001" step="0.001" value="1">')+
-   F('Costo unitario','<input type="number" id="en-cost" min="0" step="0.01" value="0">')+
-   '<button class="btn btn-outline" id="en-add" type="button"><i class="fas fa-plus"></i> Agregar</button></div>'+
-   '<div class="table-wrap"><table><thead><tr><th>Clave</th><th>Descripción</th><th>Partida</th><th>Unidad</th><th>Cantidad</th><th>Costo unit.</th><th>Importe</th><th></th></tr></thead><tbody id="en-items"></tbody></table></div>'+
-   '<div style="text-align:right;font-weight:800;padding:10px" id="en-total">Total: $0.00</div></div>'+
+   '</div><div id="en-cap"></div><div id="en-items"></div>'+
    F('Observaciones','<textarea id="en-notas" rows="2" maxlength="1000" placeholder="Estado del material, faltantes, daños, etc."></textarea>')+
-   '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button class="btn btn-outline" id="en-cancel">Cancelar</button><button class="btn btn-primary" id="en-save"><i class="fas fa-save"></i> Registrar entrada</button></div>',980);
-  function chosenProduct(){
-    var val=$('#en-search').value.trim(),opts=Array.prototype.slice.call($('#en-products').options);
-    var op=opts.find(function(o){return o.value===val});
-    if(op){var ix=opts.indexOf(op);return P[ix]}
-    var q=val.toLowerCase();
-    return P.find(function(p){return [p.clave,p.descripcion,p.partida,p.contrato].some(function(v){return String(v||'').toLowerCase()===q})});
-  }
-  function drawItems(){
-    $('#en-items').innerHTML=entDraft.map(function(x,i){return '<tr><td>'+E(x.clave)+'</td><td>'+E(x.descripcion)+'</td><td>'+E(x.partida)+'</td><td>'+E(x.unidad)+'</td><td><input class="en-edit" data-i="'+i+'" data-f="cantidad" type="number" min="0.001" step="0.001" value="'+x.cantidad+'" style="width:85px"></td><td><input class="en-edit" data-i="'+i+'" data-f="costo" type="number" min="0" step="0.01" value="'+x.costo+'" style="width:95px"></td><td>'+money(x.cantidad*x.costo)+'</td><td><button class="btn btn-danger btn-sm en-del" data-i="'+i+'"><i class="fas fa-trash"></i></button></td></tr>'}).join('')||'<tr><td colspan="8" style="text-align:center;padding:16px">Agrega al menos un material</td></tr>';
-    $('#en-total').textContent='Total: '+money(entDraft.reduce(function(a,x){return a+x.cantidad*x.costo},0));
-    Array.prototype.forEach.call(m.querySelectorAll('.en-edit'),function(i){i.onchange=function(){var n=Number(this.value);if(!Number.isFinite(n)||(this.dataset.f==='cantidad'?n<=0:n<0)){T('Cantidad o costo no válido','error');return}entDraft[+this.dataset.i][this.dataset.f]=n;drawItems()}});
-    Array.prototype.forEach.call(m.querySelectorAll('.en-del'),function(b){b.onclick=function(){entDraft.splice(+this.dataset.i,1);drawItems()}});
-  }
-  $('#en-add').onclick=function(){
-    var p=chosenProduct(),q=Number($('#en-qty').value),c=Number($('#en-cost').value);
-    if(!p){T('Selecciona un material válido del catálogo','error');return}
-    if(!Number.isFinite(q)||q<=0||!Number.isFinite(c)||c<0){T('Captura cantidad y costo válidos','error');return}
-    var id=String(p.id!=null?p.id:p.clave),existing=entDraft.find(function(x){return x.pid===id});
-    if(existing){existing.cantidad+=q;existing.costo=c}else entDraft.push({pid:id,clave:String(p.clave||''),descripcion:String(p.descripcion||''),partida:String(p.partida||''),contrato:String(p.contrato||''),unidad:String(p.unidad||''),cantidad:q,costo:c});
-    $('#en-search').value='';$('#en-qty').value='1';drawItems();
-  };
+   '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button class="btn btn-outline" id="en-cancel">Cancelar</button><button class="btn btn-primary" id="en-save"><i class="fas fa-save"></i> Registrar entrada</button></div>',1150);
+  var tbl=itemsTable($('#en-items'),entDraft,true);
+  itemCapture($('#en-cap'),{factura:function(){return $('#en-factura').value.trim()},facturaInput:$('#en-factura'),docTipo:function(){return $('#en-doctipo').value},docTipoInput:$('#en-doctipo'),onAdd:function(x){
+    var same=entDraft.find(function(y){return x.pid&&y.pid===x.pid&&y.factura===x.factura&&docTipoOf(y)===docTipoOf(x)&&Number(y.costo)===Number(x.costo)});
+    if(same)same.cantidad=Number(same.cantidad)+Number(x.cantidad);else entDraft.push(x);tbl.draw()}});
   $('#en-cancel').onclick=function(){m.classList.remove('open')};
   $('#en-save').onclick=async function(){
     if(!hasPerm('inventory.receive')){T('No tienes permiso para registrar entradas','error');return}
-    var proveedor=$('#en-prov').value.trim(),remision=$('#en-rem').value.trim(),fecha=$('#en-fecha').value;
-    if(!proveedor||!remision||!fecha||!$('#en-recibio').value.trim()){T('Completa proveedor, remisión, fecha y responsable de recepción','error');return}
+    var proveedor=$('#en-prov').value.trim(),fecha=$('#en-fecha').value;
+    if(!proveedor||!fecha||!$('#en-recibio').value.trim()){T('Completa proveedor, fecha y responsable de recepción','error');return}
     if(!entDraft.length){T('Agrega al menos un material','error');return}
-    var valid=[];
-    for(var i=0;i<entDraft.length;i++){var x=entDraft[i],p=P.find(function(v){return String(v.id!=null?v.id:v.clave)===x.pid});if(!p){T('El material '+x.clave+' ya no existe en el catálogo','error');return}if(!(Number(x.cantidad)>0)||!(Number(x.costo)>=0)){T('Hay cantidades o costos inválidos','error');return}valid.push([p,x])}
+    for(var i=0;i<entDraft.length;i++){var x=entDraft[i];
+      if(x.pid&&!findPid(x.pid)){T('El material '+x.clave+' ya no existe en el inventario','error');return}
+      if(!(Number(x.cantidad)>0)||!(Number(x.costo)>=0)||!x.factura){T('Revisa cantidad, precio y número de factura o remisión de '+x.clave,'error');return}}
     var id=uid(),folio='ENT-'+today().replace(/-/g,'')+'-'+id.slice(-5),now=Date.now();
     if(almId()!=='ALM1'&&typeof almReserveFolio==='function'){try{folio=await almReserveFolio()}catch(e){console.error(e);T('No se pudo reservar el folio consecutivo','error');return}}
-    var record={id:id,folio:folio,proveedor:proveedor,rfc:$('#en-rfc').value.trim(),remision:remision,fecha:fecha,factura:$('#en-factura').value.trim(),almacen:$('#en-almacen').value.trim(),recibio:$('#en-recibio').value.trim(),referencia:$('#en-ref').value.trim(),notas:$('#en-notas').value.trim(),items:entDraft.map(function(x){return Object.assign({},x)}),createdAt:now,createdBy:who(),status:'REGISTRADA'};
+    var facturas=entDraft.map(function(x){return x.factura}).filter(function(v,i,a){return v&&a.indexOf(v)===i});
+    var record={id:id,folio:folio,proveedor:proveedor,rfc:$('#en-rfc').value.trim(),remision:docsOf(entDraft),fecha:fecha,factura:$('#en-factura').value.trim()||facturas.join(', '),docTipo:$('#en-doctipo').value==='Remisión'?'Remisión':'Factura',almacen:$('#en-almacen').value.trim(),recibio:$('#en-recibio').value.trim(),referencia:$('#en-ref').value.trim(),notas:$('#en-notas').value.trim(),createdAt:now,createdBy:who(),status:'REGISTRADA',v:2};
     try{
-      valid.forEach(function(pair){var p=pair[0],x=pair[1],before=Number(p.cantidad)||0;p.cantidad=before+Number(x.cantidad);p.precio=Number(x.costo);p.factura=record.factura||record.remision;p.fecha_entrada=fecha;p.updatedAt=now;
-        addMov('ENTRADA',p.id,x.cantidad,'Entrada por remisión '+remision+' · '+proveedor,folio,'',{fecha_factura:fecha,unitCost:Number(x.costo),partida:x.partida,clave:x.clave,desc:x.descripcion,kardexSource:'ENTRADA_REMISION'});
-      });
+      var altas=0;
+      entDraft.forEach(function(x){var wasNew=!x.pid;ingresarRenglon(x,record,now);if(wasNew)altas++});
+      record.items=entDraft.map(function(x){return Object.assign({},x)});
       put('entradas',id,record);
-      if (typeof window.almRegisterFolioUse === 'function') {
-        window.almRegisterFolioUse(folio, 'Entrada por remisión');
-      }
-      broadcastFullSync();
-      ['renderInventario','renderDashboard','renderMovimientos','renderKardex'].forEach(function(f){try{if(typeof window[f]==='function')window[f]()}catch(e){}});
-      m.classList.remove('open');T('Entrada registrada; existencias y Kardex actualizados');
+      if(typeof window.almRegisterFolioUse==='function')window.almRegisterFolioUse(folio,'Entrada por remisión');
+      broadcastFullSync();refreshInv();
+      m.classList.remove('open');T('Entrada registrada: existencias y Kardex actualizados'+(altas?' · '+altas+' material(es) nuevo(s) dado(s) de alta':''));
       rEntradas();
     }catch(err){console.error(err);T('No se pudo completar la entrada: '+err.message,'error')}
   };
-  drawItems();
 }
-/* ---------- Edición y cancelación auditada de entradas por remisión ---------- */
+
+/* ---------- Modificación (solo administrador) ---------- */
 function editEntrada(r){
-  if(!hasPerm('inventory.receipts.edit')){T('No tienes permiso para modificar entradas por remisión','error');return}
+  if(!isAdm()){T('Solo el administrador puede modificar entradas por remisión','error');return}
   if(!r||r.status==='CANCELADA'){T('Esta entrada ya está cancelada','error');return}
+  var orig=(r.items||[]).map(function(x,i){return Object.assign({},x,{_lid:'L'+i})});
+  var draft=orig.map(function(x){return Object.assign({},x)});
   var m=mo('Modificar entrada '+E(r.folio),
     '<div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr))">'+
     F('Proveedor','<input id="ee-prov" maxlength="160" value="'+E(r.proveedor)+'">')+
     F('RFC','<input id="ee-rfc" maxlength="20" value="'+E(r.rfc)+'">')+
-    F('No. de remisión','<input id="ee-rem" maxlength="80" value="'+E(r.remision)+'">')+
     F('Fecha','<input type="date" id="ee-fecha" value="'+E(r.fecha)+'">')+
-    F('Factura','<input id="ee-factura" maxlength="80" value="'+E(r.factura)+'">')+
+    F('Documento','<div style="display:flex;gap:6px"><select id="ee-doctipo" style="width:auto;flex:none">'+docOpts(r.docTipo==='Remisión'?'Remisión':'Factura')+'</select><input id="ee-factura" maxlength="80" value="'+E(r.factura)+'" style="flex:1;min-width:0"></div>')+
     F('Almacén','<input id="ee-almacen" maxlength="100" value="'+E(r.almacen)+'">')+
     F('Recibió','<input id="ee-recibio" maxlength="100" value="'+E(r.recibio)+'">')+
     F('Referencia','<input id="ee-ref" maxlength="100" value="'+E(r.referencia)+'">')+'</div>'+
-    '<p class="net-box-sub">Puedes corregir cantidad y costo por material. Los cambios de existencias se registran como movimientos de ajuste vinculados al folio original; no se borran movimientos del Kardex.</p>'+
-    '<div class="table-wrap"><table><thead><tr><th>Clave</th><th>Descripción</th><th>Partida</th><th>Unidad</th><th>Cantidad</th><th>Costo unit.</th></tr></thead><tbody>'+r.items.map(function(x,i){return '<tr><td>'+E(x.clave)+'</td><td>'+E(x.descripcion)+'</td><td>'+E(x.partida)+'</td><td>'+E(x.unidad)+'</td><td><input type="number" min="0.001" step="0.001" data-ee-q="'+i+'" value="'+Number(x.cantidad)+'" style="width:90px"></td><td><input type="number" min="0" step="0.01" data-ee-c="'+i+'" value="'+Number(x.costo)+'" style="width:100px"></td></tr>'}).join('')+'</tbody></table></div>'+
+    '<p class="net-box-sub">Puedes cambiar cualquier dato de cada material, quitarlo (bote de basura) o agregar otros. Al guardar: las diferencias de cantidad se registran en el Kardex como ENTRADA o SALIDA con el folio original, un material quitado se descuenta del inventario, y los cambios de clave, partida, contrato, descripción, unidad o precio se actualizan en el material enlazado del inventario.</p>'+
+    '<div id="ee-items"></div><div id="ee-cap"></div>'+
     F('Observaciones','<textarea id="ee-notas" rows="2" maxlength="1000">'+E(r.notas)+'</textarea>')+
-    '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button class="btn btn-outline" id="ee-cancel">Cerrar</button><button class="btn btn-primary" id="ee-save">Guardar cambios</button></div>',980);
+    '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button class="btn btn-outline" id="ee-cancel">Cerrar</button><button class="btn btn-primary" id="ee-save"><i class="fas fa-save"></i> Guardar cambios</button></div>',1150);
+  var tbl=itemsTable($('#ee-items'),draft,true);
+  itemCapture($('#ee-cap'),{factura:function(){return $('#ee-factura').value.trim()},facturaInput:$('#ee-factura'),docTipo:function(){return $('#ee-doctipo').value},docTipoInput:$('#ee-doctipo'),onAdd:function(x){draft.push(x);tbl.draw()}});
   $('#ee-cancel').onclick=function(){m.classList.remove('open')};
   $('#ee-save').onclick=async function(){
-    if(!hasPerm('inventory.receipts.edit')){T('Permiso insuficiente','error');return}
-    var next=(r.items||[]).map(function(x,i){return Object.assign({},x,{cantidad:Number(m.querySelector('[data-ee-q="'+i+'"]').value),costo:Number(m.querySelector('[data-ee-c="'+i+'"]').value)})});
-    if(next.some(function(x){return !Number.isFinite(x.cantidad)||x.cantidad<0||!Number.isFinite(x.costo)||x.costo<0})){T('Revisa cantidades y costos: deben ser válidos','error');return}
-    var changes=[];
+    if(!isAdm()){T('Solo el administrador puede modificar entradas','error');return}
+    if(!draft.length){T('La entrada debe conservar al menos un material. Para anularla completa usa Cancelar entrada.','error');return}
+    var rec={folio:r.folio,remision:docsOf(draft),fecha:$('#ee-fecha').value,factura:$('#ee-factura').value.trim(),proveedor:$('#ee-prov').value.trim()};
+    if(!rec.fecha||!rec.proveedor){T('Proveedor y fecha son obligatorios','error');return}
+    /* 1) planear todos los ajustes y validar antes de tocar el inventario */
+    var ops=[],need={},byLid={};
+    draft.forEach(function(x){if(x._lid)byLid[x._lid]=x});
     try{
-    next.forEach(function(x){var p=(typeof products!=='undefined'?products:[]).find(function(z){return String(z.id!=null?z.id:z.clave)===String(x.pid)});if(!p)throw new Error('No se encontró el material '+x.clave);var old=(r.items||[]).find(function(y){return String(y.pid)===String(x.pid)});var delta=x.cantidad-(old?Number(old.cantidad)||0:0);if(delta<0&&(Number(p.cantidad)||0)<Math.abs(delta))throw new Error('Stock insuficiente para reducir '+x.clave);changes.push({p:p,x:x,delta:delta})});
-      changes.forEach(function(c){if(!c.delta)return;var before=Number(c.p.cantidad)||0;c.p.cantidad=before+c.delta;c.p.updatedAt=Date.now();if(c.delta>0)addMov('ENTRADA',c.p.id,c.delta,'Corrección de entrada por remisión '+r.remision,r.folio,'',{stockBefore:before,unitCost:c.x.costo,fecha_factura:r.fecha,partida:c.x.partida,clave:c.x.clave,desc:c.x.descripcion,kardexSource:'CORRECCION_REMISION'});else addMov('SALIDA',c.p.id,Math.abs(c.delta),'Corrección de entrada por remisión '+r.remision,r.folio,'',{stockBefore:before,fecha_factura:r.fecha,partida:c.x.partida,clave:c.x.clave,desc:c.x.descripcion,kardexSource:'CORRECCION_REMISION'});c.p.precio=c.x.costo});
-      r.history=Array.isArray(r.history)?r.history:[];r.history.push({at:Date.now(),by:who(),action:'MODIFICACION',before:{proveedor:r.proveedor,remision:r.remision,fecha:r.fecha,items:JSON.parse(JSON.stringify(r.items||[]))}});r.proveedor=$('#ee-prov').value.trim();r.rfc=$('#ee-rfc').value.trim();r.remision=$('#ee-rem').value.trim();r.fecha=$('#ee-fecha').value;r.factura=$('#ee-factura').value.trim();r.almacen=$('#ee-almacen').value.trim();r.recibio=$('#ee-recibio').value.trim();r.referencia=$('#ee-ref').value.trim();r.notas=$('#ee-notas').value.trim();r.items=next.filter(function(x){return Number(x.cantidad)>0});r.updatedAt=Date.now();r.updatedBy=who();r.status='MODIFICADA';
-      put('entradas',r.id,r);await broadcastFullSync();['renderInventario','renderDashboard','renderMovimientos','renderKardex'].forEach(function(f){try{if(typeof window[f]==='function')window[f]()}catch(e){}});m.classList.remove('open');T('Entrada modificada; ajustes registrados en Kardex');rEntradas();
+      orig.forEach(function(o){
+        var d=byLid[o._lid],p=o.pid?findPid(o.pid):null;
+        if(!d){if(!p)throw new Error('No se encontró en el inventario el material '+o.clave+' que intentas quitar');ops.push({k:'quitar',o:o,p:p});need[pidOf(p)]=(need[pidOf(p)]||0)+Number(o.cantidad);return}
+        if(!p)throw new Error('No se encontró en el inventario el material '+o.clave);
+        if(!(Number(d.cantidad)>0)||!(Number(d.costo)>=0)||!d.factura)throw new Error('Revisa cantidad, precio y número de factura o remisión de '+d.clave);
+        var delta=Number(d.cantidad)-Number(o.cantidad);
+        if(delta<0)need[pidOf(p)]=(need[pidOf(p)]||0)+(-delta);
+        ops.push({k:'cambiar',o:o,d:d,p:p,delta:delta})});
+      Object.keys(need).forEach(function(pid){var p=findPid(pid);if((Number(p.cantidad)||0)+1e-9<need[pid])throw new Error('Existencia insuficiente de '+p.clave+' ('+(Number(p.cantidad)||0)+') para descontar '+need[pid]+'. Ese material ya tuvo salidas; ajusta primero en Kardex.')});
+      draft.forEach(function(x){if(!x._lid&&x.pid&&!findPid(x.pid))throw new Error('El material '+x.clave+' ya no existe en el inventario')});
+    }catch(err){T(err.message,'error');return}
+    /* 2) aplicar */
+    try{
+      var now=Date.now(),note='Modificación de la entrada '+r.folio;
+      ops.forEach(function(op){var p=op.p,before=Number(p.cantidad)||0;
+        if(op.k==='quitar'){p.cantidad=before-Number(op.o.cantidad);p.updatedAt=now;
+          addMov('SALIDA',p.id,op.o.cantidad,'Material quitado de la entrada '+r.folio+(op.o.factura?' · '+docText(op.o):''),r.folio,'',{stockBefore:before,fecha_factura:rec.fecha,partida:op.o.partida,contrato:op.o.contrato,clave:op.o.clave,desc:op.o.descripcion,kardexSource:'CORRECCION_REMISION'});return}
+        var d=op.d;
+        DESC_FIELDS.forEach(function(f){if(d[f]!=null&&String(d[f]).trim()!==''&&String(d[f])!==String(op.o[f]==null?'':op.o[f]))p[f]=d[f]});
+        if(Number(d.costo)!==Number(op.o.costo))p.precio=Number(d.costo)||0;
+        if(d.factura!==op.o.factura)p.factura=d.factura;
+        if(op.delta){p.cantidad=before+op.delta;
+          addMov(op.delta>0?'ENTRADA':'SALIDA',p.id,Math.abs(op.delta),note,r.folio,'',{stockBefore:before,unitCost:Number(d.costo)||0,fecha_factura:rec.fecha,partida:d.partida,contrato:d.contrato,clave:d.clave,desc:d.descripcion,kardexSource:'CORRECCION_REMISION'})}
+        p.updatedAt=now});
+      draft.forEach(function(x){if(!x._lid)ingresarRenglon(x,rec,now)});
+      r.history=Array.isArray(r.history)?r.history:[];
+      r.history.push({at:now,by:who(),action:'MODIFICACION',before:{proveedor:r.proveedor,remision:r.remision,fecha:r.fecha,factura:r.factura,items:JSON.parse(JSON.stringify(r.items||[]))}});
+      r.proveedor=rec.proveedor;r.rfc=$('#ee-rfc').value.trim();r.remision=rec.remision;r.fecha=rec.fecha;r.factura=rec.factura;r.docTipo=$('#ee-doctipo').value==='Remisión'?'Remisión':'Factura';r.almacen=$('#ee-almacen').value.trim();r.recibio=$('#ee-recibio').value.trim();r.referencia=$('#ee-ref').value.trim();r.notas=$('#ee-notas').value.trim();
+      r.items=draft.map(function(x){var c=Object.assign({},x);delete c._lid;return c});r.updatedAt=now;r.updatedBy=who();r.status='MODIFICADA';r.v=2;
+      put('entradas',r.id,r);await broadcastFullSync();refreshInv();m.classList.remove('open');T('Entrada modificada; inventario y Kardex actualizados');rEntradas();
     }catch(err){console.error(err);T(err.message||'No se pudo modificar la entrada','error')}
   };
 }
 function cancelEntrada(r){
-  if(!hasPerm('inventory.receipts.delete')){T('No tienes permiso para cancelar entradas por remisión','error');return}
+  if(!isAdm()){T('Solo el administrador puede cancelar entradas por remisión','error');return}
   if(!r||r.status==='CANCELADA')return;
   if(!confirm('¿Cancelar '+r.folio+'? Se descontarán del inventario las cantidades de esta remisión mediante movimientos de salida. La operación quedará auditada en el Kardex.'))return;
-  var pairs=[];
-  for(var i=0;i<(r.items||[]).length;i++){var x=r.items[i],p=(typeof products!=='undefined'?products:[]).find(function(z){return String(z.id!=null?z.id:z.clave)===String(x.pid)});if(!p){T('No se encontró el material '+x.clave+'; no se canceló nada','error');return}if((Number(p.cantidad)||0)<Number(x.cantidad)){T('Stock insuficiente de '+x.clave+'. No se puede cancelar sin dejar inventario negativo.','error');return}pairs.push({p:p,x:x})}
-  try{pairs.forEach(function(c){var before=Number(c.p.cantidad)||0;c.p.cantidad=before-Number(c.x.cantidad);c.p.updatedAt=Date.now();addMov('SALIDA',c.p.id,c.x.cantidad,'Cancelación de entrada por remisión '+r.remision,r.folio,'',{stockBefore:before,fecha_factura:r.fecha,partida:c.x.partida,clave:c.x.clave,desc:c.x.descripcion,kardexSource:'CANCELACION_REMISION'})});r.history=Array.isArray(r.history)?r.history:[];r.history.push({at:Date.now(),by:who(),action:'CANCELACION',beforeStatus:r.status});r.status='CANCELADA';r.cancelledAt=Date.now();r.cancelledBy=who();put('entradas',r.id,r);broadcastFullSync().then(function(){['renderInventario','renderDashboard','renderMovimientos','renderKardex'].forEach(function(f){try{if(typeof window[f]==='function')window[f]()}catch(e){}});T('Entrada cancelada y existencias actualizadas');rEntradas()})}catch(err){console.error(err);T('No se pudo cancelar: '+err.message,'error')}
+  var pairs=[],need={};
+  for(var i=0;i<(r.items||[]).length;i++){var x=r.items[i],p=findPid(x.pid);if(!p){T('No se encontró el material '+x.clave+'; no se canceló nada','error');return}need[pidOf(p)]=(need[pidOf(p)]||0)+Number(x.cantidad);pairs.push({p:p,x:x})}
+  for(var k in need){var pp=findPid(k);if((Number(pp.cantidad)||0)+1e-9<need[k]){T('Existencia insuficiente de '+pp.clave+'. No se puede cancelar sin dejar inventario negativo.','error');return}}
+  try{pairs.forEach(function(c){var before=Number(c.p.cantidad)||0;c.p.cantidad=before-Number(c.x.cantidad);c.p.updatedAt=Date.now();addMov('SALIDA',c.p.id,c.x.cantidad,'Cancelación de la entrada '+r.folio+(c.x.factura?' · '+docText(c.x):''),r.folio,'',{stockBefore:before,fecha_factura:r.fecha,partida:c.x.partida,contrato:c.x.contrato,clave:c.x.clave,desc:c.x.descripcion,kardexSource:'CANCELACION_REMISION'})});
+    r.history=Array.isArray(r.history)?r.history:[];r.history.push({at:Date.now(),by:who(),action:'CANCELACION',beforeStatus:r.status});r.status='CANCELADA';r.cancelledAt=Date.now();r.cancelledBy=who();put('entradas',r.id,r);
+    broadcastFullSync().then(function(){refreshInv();T('Entrada cancelada y existencias actualizadas');rEntradas()})}catch(err){console.error(err);T('No se pudo cancelar: '+err.message,'error')}
 }
 function viewEntrada(r){
   if(!r)return;
-  if(!hasPerm('inventory.receipts.view')&&!hasPerm('inventory.receive')&&!hasPerm('inventory.receipts.edit')&&!hasPerm('inventory.receipts.delete')){T('No tienes permiso para consultar entradas','error');return}
-  var rows=(r.items||[]).map(function(x){return '<tr><td>'+E(x.clave)+'</td><td>'+E(x.descripcion)+'</td><td>'+E(x.partida)+'</td><td>'+E(x.unidad)+'</td><td>'+x.cantidad+'</td><td>'+money(x.costo)+'</td><td>'+money(x.cantidad*x.costo)+'</td></tr>'}).join('');
-  mo('Detalle '+E(r.folio),card('Datos de recepción','Proveedor: <b>'+E(r.proveedor)+'</b> · RFC: '+E(r.rfc)+' · Remisión: <b>'+E(r.remision)+'</b> · Fecha: '+E(r.fecha)+' · Factura: '+E(r.factura)+' · Almacén: '+E(r.almacen)+' · Recibió: '+E(r.recibio)+' · Referencia: '+E(r.referencia))+
-  '<div class="table-wrap"><table><thead><tr><th>Clave</th><th>Descripción</th><th>Partida</th><th>Unidad</th><th>Cantidad</th><th>Costo</th><th>Importe</th></tr></thead><tbody>'+rows+'</tbody></table></div><p>Observaciones: '+E(r.notas)+'</p>',900);
+  if(!hasPerm('inventory.receipts.view')&&!hasPerm('inventory.receive')&&!hasPerm('inventory.receipts.edit')&&!hasPerm('inventory.receipts.delete')&&!isAdm()){T('No tienes permiso para consultar entradas','error');return}
+  var m=mo('Detalle '+E(r.folio),card('Datos de recepción','Proveedor: <b>'+E(r.proveedor)+'</b> · RFC: '+E(r.rfc)+' · Fecha: '+E(r.fecha)+' · Documentos: <b>'+E(docsOf(r.items,r.remision))+'</b> · Almacén: '+E(r.almacen)+' · Recibió: '+E(r.recibio)+' · Referencia: '+E(r.referencia)+(r.status==='CANCELADA'?' · <b style="color:#b42318">CANCELADA</b>':''))+
+  '<div id="ev-items"></div><p>Observaciones: '+E(r.notas)+'</p>'+
+  (isAdm()&&r.status!=='CANCELADA'?'<div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn btn-outline" id="ev-edit"><i class="fas fa-pen"></i> Modificar</button><button class="btn btn-danger" id="ev-del"><i class="fas fa-ban"></i> Cancelar entrada</button></div>':''),1100);
+  itemsTable($('#ev-items'),(r.items||[]).slice(),false);
+  if($('#ev-edit'))$('#ev-edit').onclick=function(){m.classList.remove('open');editEntrada(r)};
+  if($('#ev-del'))$('#ev-del').onclick=function(){m.classList.remove('open');cancelEntrada(r)};
 }
 function exportEntradas(){
   if(!hasPerm('reports.export')){T('No tienes permiso para exportar reportes','error');return}
   if(typeof ExcelJS==='undefined'){T('El módulo de Excel aún no carga; reintenta','error');return}
   var wb=new ExcelJS.Workbook(),ws=wb.addWorksheet('Entradas por remisión');
-  ws.columns=[['Entrada',22],['Fecha',13],['Proveedor',30],['RFC',18],['Remisión',20],['Factura',20],['Almacén',20],['Clave',16],['Descripción',38],['Partida',16],['Unidad',12],['Cantidad',12],['Costo unitario',16],['Importe',16],['Recibió',22],['Observaciones',32],['Estado',14]].map(function(c){return{header:c[0],width:c[1]}});
-  Object.keys(ext.entradas||{}).forEach(function(k){var r=ext.entradas[k];(r.items||[]).forEach(function(x){ws.addRow([r.folio,r.fecha,r.proveedor,r.rfc,r.remision,r.factura,r.almacen,x.clave,x.descripcion,x.partida,x.unidad,x.cantidad,x.costo,x.cantidad*x.costo,r.recibio,r.notas,r.status||'REGISTRADA'])})});
+  ws.columns=[['Entrada',22],['Fecha',13],['Proveedor',30],['RFC',18],['Almacén',20],['Clave',16],['Partida',14],['Contrato',18],['Descripción',42],['Unidad',12],['Precio',14],['Cantidad',12],['Importe',16],['Tipo documento',14],['No. factura / remisión',22],['Recibió',22],['Observaciones',32],['Estado',14]].map(function(c){return{header:c[0],width:c[1]}});
+  Object.keys(ext.entradas||{}).forEach(function(k){var r=ext.entradas[k];(r.items||[]).forEach(function(x){ws.addRow([r.folio,r.fecha,r.proveedor,r.rfc,r.almacen,x.clave,x.partida,x.contrato,x.descripcion,x.unidad,x.costo,x.cantidad,x.cantidad*x.costo,docTipoOf(x),x.factura||r.factura,r.recibio,r.notas,r.status||'REGISTRADA'])})});
   ws.getRow(1).font={bold:true};wb.xlsx.writeBuffer().then(function(b){dl(new Blob([b],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),'entradas-remision-'+today()+'.xlsx');T('Excel de entradas generado')});
 }
 function defaultUsers(){return(typeof users!=='undefined'?users:[]).filter(function(u){return u.active!==false&&Object.keys(DEF).some(function(k){return u.passHash===DEF[k]})})}

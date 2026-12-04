@@ -4,10 +4,15 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>COMPRA v3.0.10 · M.C</title>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<!-- Íconos: se cargan sin detener el arranque de la app -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"></noscript>
 <!-- Firebase Realtime Database para sincronización en tiempo real entre computadoras -->
 <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://compra-pro-888c9-default-rtdb.firebaseio.com" crossorigin>
+<link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://identitytoolkit.googleapis.com" crossorigin>
+<link rel="preconnect" href="https://securetoken.googleapis.com" crossorigin>
 <link rel="preconnect" href="https://compra-pro-security.onrender.com" crossorigin>
 <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
 <link rel="preconnect" href="https://unpkg.com" crossorigin>
@@ -15,9 +20,9 @@
 <script defer src="https://www.gstatic.com/firebasejs/12.18.0/firebase-database-compat.js"></script>
 <script defer src="https://www.gstatic.com/firebasejs/12.18.0/firebase-auth-compat.js"></script>
 <!-- ExcelJS para generacion y lectura nativa de libros Excel (.xlsx) -->
-<script defer src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+<script async src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <!-- Html5-QRCode para escaneo de codigos de barra y QR mediante camara -->
-<script defer src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script async src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <link rel="stylesheet" href="css/app.css?v=20261112-historial-mes-master-switch-1">
 
 
@@ -87,6 +92,7 @@
       <i class="fas fa-sign-in-alt"></i> Iniciar Sesión
     </button>
     </form>
+    <div id="auth-server-status" style="margin-top:10px;font-size:0.78rem;font-weight:600;color:#64748b;min-height:1.1em"></div>
 
     <div class="dev-brand-login">
       <img src="img/logo.png" alt="M.C">
@@ -975,12 +981,12 @@
 
 <div id="toast"></div>
 
-<script src="js/app.js?v=20261115-revision-1"></script>
-<script src="js/almacenes.js?v=20261112-historial-mes-master-switch-1"></script>
+<script src="js/app.js?v=20261203-arranque-1"></script>
+<script src="js/almacenes.js?v=20261203-folio-aviso-1"></script>
 
 <script id="pro-ui-js" src="js/pro-ui.js?v=20261112-historial-mes-master-switch-1"></script>
 <script src="js/capa-web.js?v=20261113-inactividad-1"></script>
-<script src="js/modulos.js?v=20261113-inactividad-1"></script>
-<script src="js/etiquetas.js?v=20261122-etiquetas-4"></script>
+<script src="js/modulos.js?v=20261203-remision-v2-3"></script>
+<script src="js/etiquetas.js?v=20261203-etiquetas-libre-9"></script>
 </body>
 </html>

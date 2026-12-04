@@ -19,17 +19,121 @@ var SIZES=[
 ];
 var FONTS=[['orig','Original'],["Arial,Helvetica,sans-serif",'Arial'],["'Arial Black',Arial,sans-serif",'Arial Black'],["Calibri,Carlito,Arial,sans-serif",'Calibri'],["Verdana,Geneva,sans-serif",'Verdana'],["Tahoma,Geneva,sans-serif",'Tahoma'],["'Trebuchet MS',Arial,sans-serif",'Trebuchet MS'],["'Segoe UI',Arial,sans-serif",'Segoe UI'],["Impact,'Arial Narrow',sans-serif",'Impact'],["'Times New Roman',Times,serif",'Times New Roman'],["Georgia,serif",'Georgia'],["'Courier New',monospace",'Courier New']];
 
-/* ---------- configuración guardada en este navegador ---------- */
+/* ---------- configuración: copia en este navegador + sincronizada en Firebase ---------- */
 var KEY='etq_cfg_compras';
-var cfg={alm:'ALMACEN ISSSTE',logo:null,size:'7x5',cw:70.4,ch:50.6,rot:false,env:'ENVASE',tipo:'master',font:'orig',bold:true,useStock:false};
+var DEF={alm:'ALMACEN ISSSTE',logo:null,size:'7x5',cw:70.4,ch:50.6,rot:false,env:'ENVASE',tipo:'master',font:'orig',bold:true,frame:true,useStock:false,autoDesc:true,fs:{d:100,a:100,t:100,u:100,e:100}};
+var cfg=JSON.parse(JSON.stringify(DEF));
 try{Object.assign(cfg,JSON.parse(localStorage.getItem(KEY)||'{}'))}catch(e){}
-if(!SIZES.some(function(s){return s.id===cfg.size}))cfg.size='7x5';
-cfg.fs=Object.assign({d:100,a:100,t:100,u:100},cfg.fs||{});
 var DKEY='etq_desc_compras',dOver={};try{dOver=JSON.parse(localStorage.getItem(DKEY)||'{}')||{}}catch(e){}
-function saveOver(){try{localStorage.setItem(DKEY,JSON.stringify(dOver))}catch(e){}}
+function saveOver(key){try{localStorage.setItem(DKEY,JSON.stringify(dOver))}catch(e){}if(key!=null)pushDesc(key)}
 function okey(it){return String(it.c||'')+'|'+norm(it.d)}
 function labelDesc(it){var v=dOver[okey(it)];return (v!=null&&String(v).trim())?String(v):it.d}
-function saveCfg(){try{localStorage.setItem(KEY,JSON.stringify(cfg))}catch(e){toast('No se pudo guardar la configuración de etiquetas','error')}}
+function saveLocalCfg(){try{localStorage.setItem(KEY,JSON.stringify(cfg))}catch(e){toast('No se pudo guardar la configuración de etiquetas','error')}}
+/* recuerda qué opciones cambió el usuario en esta PC hasta que Firebase las confirme
+   (si se cambian sin conexión, no se pierden al reconectar) */
+var DIRTY_KEY='etq_cfg_dirty',lastLocal={},dirty={};
+try{dirty=JSON.parse(localStorage.getItem(DIRTY_KEY)||'{}')||{}}catch(e){dirty={}}
+function saveDirty(){try{localStorage.setItem(DIRTY_KEY,JSON.stringify(dirty))}catch(e){}}
+function snapLocal(){SYNC_KEYS.forEach(function(k){lastLocal[k]=J(cfg[k])})}
+function saveCfg(){var ch=false;SYNC_KEYS.forEach(function(k){if(J(cfg[k])!==lastLocal[k]){dirty[k]=1;ch=true}});
+  if(ch)saveDirty();snapLocal();saveLocalCfg();queuePush()}
+
+/* ---------- SINCRONIZACIÓN EN LÍNEA (todas las computadoras de la sala) ----------
+   Antes la configuración (texto superior, logo, tamaños, letra…) solo se guardaba en el
+   navegador de cada PC; por eso otra computadora seguía mostrando "ALMACEN ISSSTE".
+   Ruta: almacén principal → compraPro/ext/<sala>/etiquetas
+         almacén nuevo     → compraPro/almacenes/<sala>/<ALM>/ext/etiquetas
+   (las mismas rutas que ya permiten las reglas de Firebase para los módulos extra). */
+var SYNC_KEYS=['alm','logo','size','cw','ch','rot','env','tipo','font','bold','frame','useStock','autoDesc','fs'];
+var sync={path:'',cfgRef:null,descRef:null,known:{},pending:false,timer:null,first:true,firstDesc:true,errAt:0,ok:false};
+var J=function(v){return JSON.stringify(v===undefined?null:v)};
+function fbOk(){try{return typeof firebaseReady!=='undefined'&&firebaseReady&&typeof firebaseDB!=='undefined'&&!!firebaseDB}catch(e){return false}}
+function signedIn(){try{return !!(firebase.auth&&firebase.auth().currentUser)}catch(e){return false}}
+function syncPath(){
+  var room='';try{room=String(typeof getMainRoomPath==='function'?getMainRoomPath():getFirebaseRoomPath()).split('/').pop()}catch(e){}
+  if(!room)return '';
+  var a='ALM1';try{if(typeof almacenActivo==='function')a=almacenActivo()||'ALM1'}catch(e){}
+  return a==='ALM1'?'compraPro/ext/'+room+'/etiquetas':'compraPro/almacenes/'+room+'/'+a+'/ext/etiquetas'}
+function hashKey(k){var h1=0x811c9dc5,h2=5381;for(var i=0;i<k.length;i++){var c=k.charCodeAt(i);h1=Math.imul(h1^c,16777619)>>>0;h2=(Math.imul(h2,33)+c)>>>0}return 'd'+h1.toString(36)+h2.toString(36)}
+function syncStatus(txt){var el=document.getElementById('etqSyncInfo');if(el)el.textContent=txt}
+function denied(err){
+  sync.ok=false;
+  if(Date.now()-sync.errAt>60000&&document.querySelector('#etq.open')){sync.errAt=Date.now();
+    toast('No se pudo sincronizar la configuración de etiquetas ('+((err&&err.code)||'sin permiso')+'). Revisa las reglas de Firebase.','error')}
+  syncStatus('Sin conexión con la nube: los cambios quedan en esta computadora y se enviarán al reconectar.')}
+function detachSync(){try{if(sync.cfgRef)sync.cfgRef.off()}catch(e){}try{if(sync.descRef)sync.descRef.off()}catch(e){}
+  sync.cfgRef=sync.descRef=null;sync.path='';sync.known={};sync.first=sync.firstDesc=true;sync.ok=false}
+function ensureSync(){
+  if(!fbOk()||!signedIn())return;
+  var p=syncPath();
+  if(!p){if(sync.path)detachSync();return}
+  if(p===sync.path&&sync.cfgRef)return;
+  detachSync();sync.path=p;
+  var cRef=firebaseDB.ref(p+'/cfg'),dRef=firebaseDB.ref(p+'/desc');sync.cfgRef=cRef;sync.descRef=dRef;
+  cRef.on('value',function(snap){if(sync.cfgRef!==cRef)return;sync.ok=true;applyRemoteCfg(snap.val());
+    syncStatus('Configuración compartida en línea con todas las computadoras de este almacén.')},
+    function(err){if(sync.cfgRef===cRef){sync.cfgRef=null;sync.path=''}denied(err)});
+  dRef.on('value',function(snap){if(sync.descRef!==dRef)return;applyRemoteDesc(snap.val())},
+    function(err){if(sync.descRef===dRef){sync.descRef=null;sync.path=''}})}
+/* Envía solo los valores que cambiaron respecto a lo último visto en Firebase. */
+function queuePush(){clearTimeout(sync.timer);sync.pending=true;sync.timer=setTimeout(function(){sync.pending=false;pushCfg()},350)}
+function pushCfg(){
+  ensureSync();
+  if(!sync.cfgRef||sync.first||!sync.ok)return; /* se enviará al recibir la primera lectura */
+  var up={},n=0;
+  SYNC_KEYS.forEach(function(k){var v=J(cfg[k]);if(v!==sync.known[k]){up[k]=JSON.parse(v);sync.known[k]=v;n++}});
+  if(!n)return;
+  up._updatedAt=Date.now();
+  try{var who=(typeof currentUser!=='undefined'&&currentUser)?(currentUser.username||currentUser.name||''):'';up._by=String(who)}catch(e){}
+  sync.cfgRef.update(up).then(function(){SYNC_KEYS.forEach(function(k){if((k in up)&&J(cfg[k])===J(up[k]))delete dirty[k]});saveDirty()})
+    .catch(function(e){SYNC_KEYS.forEach(function(k){if(k in up)delete sync.known[k]});denied(e)})}
+function applyRemoteCfg(v){
+  var wasFirst=sync.first;sync.first=false;
+  if(!v){ /* la nube aún no tiene configuración: se sube la de esta PC solo si se personalizó */
+    SYNC_KEYS.forEach(function(k){sync.known[k]=J(DEF[k])});
+    pushCfg();return}
+  var changed=false;
+  SYNC_KEYS.forEach(function(k){
+    if(!(k in v)){if(wasFirst)sync.known[k]=J(DEF[k]);return}
+    var rv=J(v[k]);
+    /* un cambio de esta PC que está por enviarse (≤0.35 s) no se pisa; se envía enseguida */
+    if(sync.pending&&dirty[k]&&rv!==J(cfg[k]))return;
+    /* cambio hecho en esta PC que todavía no llega a la nube: se conserva y se sube */
+    if(wasFirst&&dirty[k]&&rv!==J(cfg[k])){sync.known[k]=rv;return}
+    sync.known[k]=rv;
+    if(rv!==J(cfg[k])){cfg[k]=JSON.parse(rv);changed=true}});
+  normalizeCfg();
+  snapLocal();
+  if(changed){saveLocalCfg();refreshControls()}
+  if(wasFirst)pushCfg()} /* sube lo que se cambió sin conexión */
+function normalizeCfg(){
+  if(!SIZES.some(function(s){return s.id===cfg.size}))cfg.size='7x5';
+  cfg.fs=Object.assign({d:100,a:100,t:100,u:100,e:100},cfg.fs||{});
+  if(typeof cfg.alm!=='string')cfg.alm=DEF.alm;if(typeof cfg.env!=='string')cfg.env=DEF.env;
+  if(cfg.tipo!=='ind'&&cfg.tipo!=='master')cfg.tipo='master'}
+function pushDesc(key){
+  ensureSync();if(!sync.descRef||!sync.ok)return;
+  var h=hashKey(key),v=dOver[key];
+  sync.descRef.child(h).set(v!=null&&String(v).trim()?{k:key,v:String(v),t:Date.now()}:null).catch(denied)}
+function applyRemoteDesc(v){
+  var wasFirst=sync.firstDesc;sync.firstDesc=false;v=v||{};
+  var remote={};Object.keys(v).forEach(function(h){var x=v[h];if(x&&x.k!=null&&x.v!=null)remote[x.k]=String(x.v)});
+  if(wasFirst){ /* textos guardados antes en esta PC que aún no estaban en la nube */
+    Object.keys(dOver).forEach(function(k){if(!(k in remote)&&String(dOver[k]).trim()){remote[k]=dOver[k];pushDesc(k)}})}
+  if(J(remote)===J(dOver))return;
+  dOver=remote;try{localStorage.setItem(DKEY,JSON.stringify(dOver))}catch(e){}
+  if(built&&selected&&document.activeElement!==$('#etqDescTxt')){selected._tmp=null;$('#etqDescTxt').value=labelDesc(selected);descCount();renderPreview()}}
+/* refleja en los controles la configuración que llegó de otra computadora */
+function refreshControls(){
+  if(!built)return;
+  var ae=document.activeElement,setv=function(id,v){var el=$(id);if(el&&el!==ae)el.value=v};
+  setv('#etqSize',cfg.size);setv('#etqW',cfg.cw);setv('#etqH',cfg.ch);$('#etqRot').checked=!!cfg.rot;
+  setv('#etqEnv',cfg.env);setv('#etqFont',cfg.font);setv('#etqAlm',cfg.alm);
+  $('#etqBold').checked=!!cfg.bold;$('#etqFrame').checked=cfg.frame!==false;$('#etqAuto').checked=cfg.autoDesc!==false;$('#etqUseStock').checked=!!cfg.useStock;
+  toggleCustom();setTipo(cfg.tipo,true,true);syncFs();syncCopies();renderPreview()}
+normalizeCfg();snapLocal();
+setInterval(ensureSync,4000);
+setTimeout(ensureSync,1500);
 
 /* ---------- materiales desde el inventario de compras ---------- */
 function getProducts(){try{return (typeof products!=='undefined'&&Array.isArray(products))?products:[]}catch(e){return[]}}
@@ -96,7 +200,7 @@ var CSS='\
 .etq-l .lbl{position:relative;background:#fff;color:#000;container-type:size;overflow:hidden}\
 #etq .e-preview .lbl{box-shadow:0 4px 18px rgba(0,0,0,.18)}\
 .etq-l .lbl-rot{position:absolute;left:0;top:0;transform-origin:0 0}\
-.etq-l .lbl-in{--u:min(1cqw, calc(1cqh * 1.391));position:absolute;inset:4.5cqh 3.5cqw;border:max(1px,calc(var(--u)*.38)) solid #000;display:flex;flex-direction:column;padding:calc(var(--u)*1.6) calc(var(--u)*2.2) calc(var(--u)*2);font-family:Arial,Helvetica,sans-serif}\
+.etq-l .lbl-in{--u:min(1cqw, calc(1cqh * 1.391));position:absolute;inset:1.2cqh 1cqw;border:max(1px,calc(var(--u)*.3)) solid #000;display:flex;flex-direction:column;padding:calc(var(--u)*1) calc(var(--u)*1.4) calc(var(--u)*1.2);font-family:Arial,Helvetica,sans-serif}\
 .etq-l .l-alm{align-self:flex-end;font-size:calc(var(--u)*3*var(--ka,1));letter-spacing:-.02em;line-height:1;margin-right:calc(var(--u)*.6);font-family:"Arial Narrow",Arial,sans-serif;color:#222}\
 .etq-l .l-head{display:flex;align-items:center;gap:calc(var(--u)*3);margin-top:calc(var(--u)*.6)}\
 .etq-l .l-logo{width:calc(var(--u)*17);height:calc(var(--u)*9);margin-left:calc(var(--u)*5);display:flex;align-items:center;justify-content:center;flex:none}\
@@ -111,14 +215,18 @@ var CSS='\
 .etq-l .lbl-in.cf,.etq-l .lbl-in.cf *{font-family:var(--ff)!important}\
 .etq-l .lbl-in.bold *{font-weight:700}\
 .etq-l .lbl-in.bold .l-desc > span,.etq-l .lbl-in.bold .l-desc > span *{font-weight:900}\
-.etq-l .l-foot{display:flex;align-items:center;padding:0 calc(var(--u)*1) calc(var(--u)*3) calc(var(--u)*12)}\
-.etq-l .l-env{font-size:calc(var(--u)*7.6);font-weight:700;font-family:Calibri,Carlito,Arial,sans-serif;line-height:1;flex:1;white-space:nowrap}\
-.etq-l .l-um{font-size:calc(var(--u)*4.9*var(--ku,1));font-weight:700;font-family:Calibri,Carlito,Arial,sans-serif;margin-right:calc(var(--u)*5.5)}\
-.etq-l .l-umv{font-size:calc(var(--u)*4.9*var(--ku,1));font-family:Calibri,Carlito,Arial,sans-serif;margin-right:calc(var(--u)*13);white-space:nowrap}\
+.etq-l .l-foot{display:flex;align-items:center;gap:calc(var(--u)*1.2);padding:0 calc(var(--u)*1) calc(var(--u)*3*var(--sp,1)) calc(var(--u)*12*var(--sp,1))}\
+.etq-l .l-env{font-size:calc(var(--u)*7.6*var(--ke,1));font-weight:700;font-family:Calibri,Carlito,Arial,sans-serif;line-height:1;flex:1 0 auto;white-space:nowrap}\
+.etq-l .l-umb{display:flex;align-items:center;flex:0 1 auto;min-width:0;margin-right:calc(var(--u)*13*var(--sp,1))}\
+.etq-l .l-um{font-size:calc(var(--u)*4.9*var(--ku,1));font-weight:700;font-family:Calibri,Carlito,Arial,sans-serif;margin-right:calc(var(--u)*(1.2 + 4.3*var(--sp,1)));flex:none;white-space:nowrap;line-height:1.05}\
+.etq-l .l-umv{font-size:calc(var(--u)*4.9*var(--ku,1));font-family:Calibri,Carlito,Arial,sans-serif;white-space:nowrap;min-width:0;line-height:1.05;text-align:center}\
+.etq-l .l-foot.wrap .l-umv{white-space:normal;overflow-wrap:normal}\
 .etq-l .lbl-in.ind .l-env{display:none}\
+.etq-l .lbl-in.nofr{border-color:transparent}\
 .etq-l .lbl-in.ind .l-foot{justify-content:center;padding-left:calc(var(--u)*1)}\
-.etq-l .lbl-in.ind .l-um{margin-right:calc(var(--u)*3)}\
-.etq-l .lbl-in.ind .l-umv{margin-right:0}\
+.etq-l .lbl-in.ind .l-um{margin-right:calc(var(--u)*3*var(--sp,1))}\
+.etq-l .lbl-in.ind .l-umb{margin-right:0}\
+#etq .e-field label small{font-weight:600;color:#b54708;text-transform:none;letter-spacing:0;margin-left:4px}\
 /* ===== IMPRESIÓN: solo se activa al imprimir etiquetas ===== */\
 #etq-print{display:none}\
 @media print{\
@@ -150,6 +258,7 @@ var HTML='\
     <div class="e-panel"><div class="e-controls">\
       <div class="e-field e-hide" id="etqCfgBox" style="grid-column:1/-1;border:1px solid #d9dee5;border-radius:8px;padding:12px;background:#fafbfc">\
         <div class="e-field"><label>Texto superior de la etiqueta</label><input id="etqAlm"></div>\
+        <div style="font-size:12px;color:#667085;margin:-4px 0 8px" id="etqSyncInfo">Conectando con la nube…</div>\
         <div class="e-field"><label>Logotipo (PNG / JPG)</label><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input type="file" id="etqLogo" accept="image/*"><button class="e-btn" type="button" id="etqLogoClear">Quitar logo</button></div></div>\
       </div>\
       <div class="e-field e-desc-ed"><label>Descripción en la etiqueta <b>(solo para imprimir, no cambia el inventario)</b></label>\
@@ -167,18 +276,20 @@ var HTML='\
       <label class="e-chk"><input type="checkbox" id="etqUseStock"> Copias = existencia en inventario</label>\
       <div class="e-field"><label>Fuente (tipo de letra)</label><select id="etqFont"></select></div>\
       <label class="e-chk"><input type="checkbox" id="etqBold"> Todo en negrita</label>\
+      <label class="e-chk"><input type="checkbox" id="etqFrame"> Línea alrededor</label>\
       <div class="e-fsr"><span>TAMAÑO DE LETRA (la descripción se reduce sola si no cabe completa)</span><button type="button" id="etqFsReset">Restablecer</button></div>\
       <label class="e-chk" style="grid-column:1/-1;margin:0"><input type="checkbox" id="etqAuto"> Ajuste automático de la descripción (desmárcalo para que el control de abajo ponga el tamaño exacto)</label>\
       <div class="e-field"><label>Descripción <b id="etqV_d"></b></label><input type="range" id="etqFs_d" min="30" max="250" step="5"></div>\
       <div class="e-field"><label>Almacén <b id="etqV_a"></b></label><input type="range" id="etqFs_a" min="50" max="220" step="5"></div>\
       <div class="e-field"><label>"DESCRIPCION" <b id="etqV_t"></b></label><input type="range" id="etqFs_t" min="50" max="200" step="5"></div>\
-      <div class="e-field"><label>U/M y envase <b id="etqV_u"></b></label><input type="range" id="etqFs_u" min="50" max="160" step="5"></div>\
+      <div class="e-field"><label>U/M <b id="etqV_u"></b><small id="etqN_u"></small></label><input type="range" id="etqFs_u" min="50" max="250" step="5"></div>\
+      <div class="e-field"><label>Envase <b id="etqV_e"></b><small id="etqN_e"></small></label><input type="range" id="etqFs_e" min="50" max="200" step="5"></div>\
       <div class="e-actions"><span class="e-note" id="etqSelInfo"></span><button class="e-btn pri" id="etqPrint" disabled><i class="fas fa-print"></i> Imprimir etiqueta</button></div>\
     </div></div>\
   </div>\
 </div>';
 
-var built=false,mode='todo',selected=null,shown=[],CAT=[],lastFit={f:1,nf:1};
+var built=false,mode='todo',selected=null,shown=[],CAT=[],lastFit={f:1,nf:1,ku:1,ke:1,sp:1,wrap:false};
 var LOGO_DEFAULT='<svg class="logo-ph" viewBox="0 0 60 34" xmlns="http://www.w3.org/2000/svg"><rect x="1" y="1" width="58" height="32" rx="3" fill="none" stroke="#999" stroke-dasharray="3 2"/><text x="30" y="21" font-family="Arial" font-size="10" text-anchor="middle" fill="#999">LOGO</text></svg>';
 var wrapNb=function(s){return s.replace(/\S*[-\/]\S*/g,function(m){return '<span class="nb">'+m+'</span>'})};
 
@@ -193,8 +304,8 @@ function build(){
   $('#etqFont').innerHTML=FONTS.map(function(x){return '<option value="'+esc(x[0])+'">'+x[1]+'</option>'}).join('');
   $('#etqSize').value=cfg.size;$('#etqW').value=cfg.cw;$('#etqH').value=cfg.ch;$('#etqRot').checked=!!cfg.rot;
   $('#etqEnv').value=cfg.env;$('#etqFont').value=cfg.font;if($('#etqFont').value!==cfg.font){cfg.font='orig';$('#etqFont').value='orig'}
-  $('#etqBold').checked=!!cfg.bold;$('#etqAuto').checked=cfg.autoDesc!==false;$('#etqUseStock').checked=!!cfg.useStock;$('#etqAlm').value=cfg.alm;
-  toggleCustom();setTipo(cfg.tipo,true);syncFs();
+  $('#etqBold').checked=!!cfg.bold;$('#etqFrame').checked=cfg.frame!==false;$('#etqAuto').checked=cfg.autoDesc!==false;$('#etqUseStock').checked=!!cfg.useStock;$('#etqAlm').value=cfg.alm;
+  toggleCustom();setTipo(cfg.tipo,true,true);syncFs();
 
   $('#etqClose').onclick=close;
   document.addEventListener('keydown',function(e){if(e.key==='Escape'&&$('#etq').classList.contains('open'))close()});
@@ -221,26 +332,27 @@ function build(){
   $('#etqSize').addEventListener('change',function(){var d=dims();$('#etqRot').checked=d.ph>d.pw*1.15;onOpts()});
   $('#etqFont').addEventListener('change',function(){cfg.font=this.value;saveCfg();renderPreview()});
   $('#etqBold').addEventListener('change',function(){cfg.bold=this.checked;saveCfg();renderPreview()});
+  $('#etqFrame').addEventListener('change',function(){cfg.frame=this.checked;saveCfg();renderPreview()});
   $('#etqUseStock').addEventListener('change',function(){cfg.useStock=this.checked;saveCfg();syncCopies()});
-  ['d','a','t','u'].forEach(function(k){$('#etqFs_'+k).addEventListener('input',function(){cfg.fs[k]=+this.value;$('#etqV_'+k).textContent=cfg.fs[k]+'%';saveCfg();renderPreview()})});
-  $('#etqFsReset').onclick=function(){cfg.fs={d:100,a:100,t:100,u:100};syncFs();saveCfg();renderPreview()};
+  ['d','a','t','u','e'].forEach(function(k){$('#etqFs_'+k).addEventListener('input',function(){cfg.fs[k]=+this.value;$('#etqV_'+k).textContent=cfg.fs[k]+'%';saveCfg('fs');renderPreview()})});
+  $('#etqFsReset').onclick=function(){cfg.fs={d:100,a:100,t:100,u:100,e:100};syncFs();saveCfg('fs');renderPreview()};
   $('#etqPrint').onclick=print;
   $('#etqAuto').addEventListener('change',function(){cfg.autoDesc=this.checked;saveCfg();renderPreview()});
   $('#etqFs_d').addEventListener('input',function(){if(cfg.autoDesc!==false){cfg.autoDesc=false;$('#etqAuto').checked=false;saveCfg();renderPreview()}});
   $('#etqDescTxt').addEventListener('input',function(){if(!selected)return;var v=this.value.replace(/\s+/g,' ');
-    if($('#etqDescKeep').checked){if(v.trim()&&v.trim()!==selected.d)dOver[okey(selected)]=v;else delete dOver[okey(selected)];saveOver()}
+    if($('#etqDescKeep').checked){if(v.trim()&&v.trim()!==selected.d)dOver[okey(selected)]=v;else delete dOver[okey(selected)];saveOver(okey(selected))}
     selected._tmp=v;descCount();renderPreview()});
-  $('#etqDescKeep').addEventListener('change',function(){if(!selected)return;if(this.checked){var v=$('#etqDescTxt').value;if(v.trim()&&v.trim()!==selected.d)dOver[okey(selected)]=v}else delete dOver[okey(selected)];saveOver()});
-  $('#etqDescReset').onclick=function(){if(!selected)return;delete dOver[okey(selected)];saveOver();selected._tmp=null;$('#etqDescTxt').value=selected.d;descCount();renderPreview()};
+  $('#etqDescKeep').addEventListener('change',function(){if(!selected)return;if(this.checked){var v=$('#etqDescTxt').value;if(v.trim()&&v.trim()!==selected.d)dOver[okey(selected)]=v}else delete dOver[okey(selected)];saveOver(okey(selected))});
+  $('#etqDescReset').onclick=function(){if(!selected)return;delete dOver[okey(selected)];saveOver(okey(selected));selected._tmp=null;$('#etqDescTxt').value=selected.d;descCount();renderPreview()};
   window.addEventListener('resize',function(){if(selected&&$('#etq').classList.contains('open'))renderPreview()});
   window.addEventListener('afterprint',function(){document.body.classList.remove('etq-printing');$('#etq-print').innerHTML=''});
 }
 
 function curDesc(){if(!selected)return'';return (selected._tmp!=null&&selected._tmp.trim())?selected._tmp:labelDesc(selected)}
 function descCount(){var t=curDesc(),o=selected?selected.d:'';$('#etqDescCnt').textContent=t.length+' letras'+(t!==o?' · original: '+o.length:'')}
-function syncFs(){['d','a','t','u'].forEach(function(k){$('#etqFs_'+k).value=cfg.fs[k];$('#etqV_'+k).textContent=cfg.fs[k]+'%'})}
+function syncFs(){['d','a','t','u','e'].forEach(function(k){$('#etqFs_'+k).value=cfg.fs[k];$('#etqV_'+k).textContent=cfg.fs[k]+'%'})}
 function toggleCustom(){var c=$('#etqSize').value==='custom';$('#etqCW').classList.toggle('e-hide',!c);$('#etqCH').classList.toggle('e-hide',!c)}
-function setTipo(t,noRender){cfg.tipo=t;saveCfg();
+function setTipo(t,noRender,quiet){cfg.tipo=t;if(!quiet)saveCfg();
   $$('#etqTipo button').forEach(function(b){b.classList.toggle('on',b.dataset.t===t)});
   $('#etqEnv').disabled=t==='ind';$('#etqEnv').closest('.e-field').style.opacity=t==='ind'?.45:1;
   if(!noRender)renderPreview()}
@@ -282,17 +394,35 @@ function select(item){selected=item;$('#etqUm').value=item.um||'PIEZA';
 
 function labelHTML(item,pw,ph,rot,unit){
   var cw=rot?ph:pw,chh=rot?pw:ph,logo=cfg.logo?'<img src="'+cfg.logo+'" alt="">':LOGO_DEFAULT;
-  var inner='<div class="lbl-in'+(cfg.tipo==='ind'?' ind':'')+(cfg.bold?' bold':'')+(cfg.font!=='orig'?' cf':'')+'" style="--ff:'+esc(cfg.font)+';--ka:'+cfg.fs.a/100+';--kt:'+cfg.fs.t/100+';--ku:'+cfg.fs.u/100+'">'+
+  var inner='<div class="lbl-in'+(cfg.tipo==='ind'?' ind':'')+(cfg.frame===false?' nofr':'')+(cfg.bold?' bold':'')+(cfg.font!=='orig'?' cf':'')+'" style="--ff:'+esc(cfg.font)+';--ka:'+cfg.fs.a/100+';--kt:'+cfg.fs.t/100+';--ku:'+cfg.fs.u/100+';--ke:'+(cfg.fs.e||100)/100+'">'+
     '<div class="l-alm">'+esc(cfg.alm)+'</div>'+
     '<div class="l-head"><div class="l-logo">'+logo+'</div><div class="l-bar"><span class="l-mat">MAT.</span><span class="l-num">'+esc(item.c)+'</span></div></div>'+
     '<div class="l-dt">DESCRIPCION</div>'+
     '<div class="l-desc"><span>'+wrapNb(esc(item===selected?curDesc():labelDesc(item)))+'</span></div>'+
-    '<div class="l-foot"><span class="l-env">'+esc($('#etqEnv').value)+'</span><span class="l-um">U/M:</span><span class="l-umv">'+esc($('#etqUm').value)+'</span></div></div>';
+    '<div class="l-foot"><span class="l-env">'+esc($('#etqEnv').value)+'</span><span class="l-umb"><span class="l-um">U/M:</span><span class="l-umv">'+esc($('#etqUm').value)+'</span></span></div></div>';
   var content=rot?'<div class="lbl lbl-rot" style="width:'+cw+unit+';height:'+chh+unit+';transform:translateX('+pw+unit+') rotate(90deg)">'+inner+'</div>':inner;
   return '<div class="lbl" style="width:'+pw+unit+';height:'+ph+unit+'">'+content+'</div>'}
 
+/* Pie de la etiqueta (U/M y envase). Antes, al subir el tamaño la U/M se desbordaba y el ajuste
+   la volvía a encoger (incluso por debajo del 100 %). Ahora primero se compactan los márgenes, luego
+   el texto de la U/M pasa a dos renglones y solo al final, si de verdad no cabe, se reduce la letra. */
+function fitFoot(root){
+  var inn=root.querySelector('.lbl-in'),ft=root.querySelector('.l-foot'),umv=root.querySelector('.l-umv'),env=root.querySelector('.l-env');
+  var ku=(cfg.fs.u||100)/100,ke=(cfg.fs.e||100)/100,sp=1,wrap=false;
+  var set=function(){inn.style.setProperty('--ku',ku);inn.style.setProperty('--ke',ke);inn.style.setProperty('--sp',sp);ft.classList.toggle('wrap',wrap)};
+  var wide=function(){return ft.scrollWidth>ft.clientWidth+1||umv.scrollWidth>umv.clientWidth+1};
+  var maxH=inn.clientHeight*0.36;
+  set();
+  /* el envase no debe ocupar más de la mitad del renglón */
+  var steps=[0.75,0.5,0.3,0.15];
+  for(var i=0;i<steps.length&&wide();i++){sp=steps[i];set()}
+  if(wide()){wrap=true;set()}
+  /* tamaño libre: se respeta exactamente el porcentaje elegido (antes se reducía solo) */
+  return {ku:ku,ke:ke,sp:sp,wrap:wrap}}
+
 function fit(root){
-  var span=root.querySelector('.l-desc > span'),box=root.querySelector('.l-desc'),inn=root.querySelector('.lbl-in');
+  var span=root.querySelector('.l-desc > span'),box=root.querySelector('.l-desc');
+  var ff=fitFoot(root);
   var kd=(cfg.fs.d||100)/100,f;
   span.style.overflowWrap='normal';span.style.wordBreak='normal';
   var tooBig=function(){var h=box.clientHeight;return span.scrollHeight>h-2||span.scrollWidth>span.clientWidth+2};
@@ -302,12 +432,19 @@ function fit(root){
   f=cfg.autoDesc===false?ok*kd:Math.min(ok,ok*kd);
   span.style.setProperty('--fd',f);
   if(tooBig()&&cfg.autoDesc!==false)span.style.overflowWrap='anywhere';
-  var ft=root.querySelector('.l-foot'),ku=(cfg.fs.u||100)/100;inn.style.setProperty('--ku',ku);
-  while(ku>0.4&&ft.scrollWidth>ft.clientWidth+1){ku-=.05;inn.style.setProperty('--ku',ku)}
   var num=root.querySelector('.l-num'),bar=root.querySelector('.l-bar');num.style.transform='';
   var over=num.getBoundingClientRect().right-bar.getBoundingClientRect().right,nf=1;
   if(over>0){nf=Math.max(.5,(num.offsetWidth-over-4)/num.offsetWidth);num.style.transform='scaleX('+nf+')';num.style.transformOrigin='left center'}
-  return {f:f,nf:nf,ku:ku,ow:span.style.overflowWrap}}
+  /* avisos junto a cada control cuando el tamaño pedido no cabe */
+  var note=function(k,txt){var n=$('#etqN_'+k);if(n)n.textContent=txt};
+  return {f:f,nf:nf,ku:ff.ku,ke:ff.ke,sp:ff.sp,wrap:ff.wrap,ow:span.style.overflowWrap}}
+
+/* aplica a las etiquetas de impresión exactamente el mismo ajuste calculado en la vista previa */
+function applyFit(el,lf){
+  var sp=el.querySelector('.l-desc > span');sp.style.setProperty('--fd',lf.f);if(lf.ow)sp.style.overflowWrap=lf.ow;
+  el.style.setProperty('--ku',lf.ku);el.style.setProperty('--ke',lf.ke);el.style.setProperty('--sp',lf.sp);
+  var ft=el.querySelector('.l-foot');if(ft)ft.classList.toggle('wrap',!!lf.wrap);
+  if(lf.nf<1){var num=el.querySelector('.l-num');num.style.transform='scaleX('+lf.nf+')';num.style.transformOrigin='left center'}}
 
 function renderPreview(){
   if(!selected)return;
@@ -322,14 +459,12 @@ function print(){
   var d=dims(),n=Math.min(500,Math.max(1,parseInt($('#etqCopies').value)||1));
   $('#etq-page').textContent='@media print{@page{size:'+d.pw+'mm '+d.ph+'mm;margin:0}}';
   var pa=$('#etq-print');pa.innerHTML=new Array(n+1).join(labelHTML(selected,d.pw,d.ph,d.rot,'mm'));
-  $$('.lbl-in',pa).forEach(function(el){
-    var sp=el.querySelector('.l-desc > span');sp.style.setProperty('--fd',lastFit.f);if(lastFit.ow)sp.style.overflowWrap=lastFit.ow;if(lastFit.ku)el.style.setProperty('--ku',lastFit.ku);
-    if(lastFit.nf<1){var num=el.querySelector('.l-num');num.style.transform='scaleX('+lastFit.nf+')';num.style.transformOrigin='left center'}});
+  $$('.lbl-in',pa).forEach(function(el){applyFit(el,lastFit)});
   document.body.classList.add('etq-printing');
   setTimeout(function(){window.print();setTimeout(function(){document.body.classList.remove('etq-printing');$('#etq-page').textContent=''},500)},50)}
 
 function open(){
-  build();CAT=catalog();
+  build();ensureSync();refreshControls();CAT=catalog();
   if(selected){var again=CAT.filter(function(x){return x.id===selected.id})[0];selected=again||null;
     if(!selected){$('#etqPreview').innerHTML='<div class="e-empty">Selecciona un material para ver la etiqueta</div>';$('#etqPrint').disabled=true;$('#etqSelInfo').textContent=''}}
   $('#etq').classList.add('open');search();

@@ -1166,6 +1166,10 @@ function openScannerModal(mode = 'venta') {
   openModal('modal-scanner');
   document.getElementById('scanner-feedback').textContent = 'Iniciando camara...';
 
+  if (!html5QrScanner && typeof Html5Qrcode === 'undefined') {
+    document.getElementById('scanner-feedback').textContent = 'El lector de códigos aún se está cargando; intenta de nuevo en unos segundos.';
+    return;
+  }
   if (!html5QrScanner) {
     html5QrScanner = new Html5Qrcode("scanner-reader");
   }
@@ -1749,7 +1753,11 @@ async function attemptLoginMulti() {
 
   let stage = 'server';
   try {
-    showToast('Conectando con el servidor de acceso… Si estaba inactivo, puede tardar hasta un minuto.', 'warning');
+    // Si el servidor ya respondió hace poco, se entra directo sin avisos de espera.
+    if (Date.now() - compraProAuthLastOk > 5 * 60 * 1000) {
+      showToast('Conectando con el servidor de acceso… Si estaba inactivo, puede tardar hasta un minuto.', 'warning');
+      setAuthServerStatus('waking');
+    }
 
     // Render puede tardar en despertar después de un periodo de inactividad.
     // Damos tiempo suficiente a cada intento y reintentamos una sola vez
@@ -1769,6 +1777,8 @@ async function attemptLoginMulti() {
           cache: 'no-store'
         });
         clearTimeout(timeoutId);
+        compraProAuthLastOk = Date.now();
+        setAuthServerStatus('ok');
         break;
       } catch (networkError) {
         clearTimeout(timeoutId);
@@ -7306,34 +7316,57 @@ setInterval(updateOfflineBanner, 3000);
 document.addEventListener('DOMContentLoaded', () => setTimeout(updateOfflineBanner, 1500));
 
 
-// Despertar Render en cuanto se abre COMPRA-PRO, no hasta que el usuario
-// presione Iniciar sesión. En planes que suspenden el servicio, esto permite
-// que el servidor empiece a arrancar mientras el usuario captura sus datos.
+// Servidor de acceso (Render). En el plan gratis se duerme tras ~15 min sin
+// tráfico y tarda 30-60 s en despertar. Se despierta en cuanto se abre la app,
+// se mantiene despierto mientras la app esté abierta (aunque la ventana esté
+// minimizada o la PC bloqueada) y se avisa en la pantalla de inicio su estado.
 let compraProAuthLastWarmup = 0;
+let compraProAuthLastOk = 0;
+let compraProAuthWarming = null;
+function setAuthServerStatus(state) {
+  const el = document.getElementById('auth-server-status');
+  if (!el) return;
+  if (state === 'ok') { el.innerHTML = '<span style="color:#059669">● Servidor de acceso listo</span>'; }
+  else if (state === 'waking') { el.innerHTML = '<span style="color:#b45309">● Despertando el servidor de acceso… puede tardar hasta un minuto</span>'; }
+  else if (state === 'offline') { el.innerHTML = '<span style="color:#b91c1c">● Sin Internet</span>'; }
+  else el.textContent = '';
+}
 function warmupCompraProAuthServer(force) {
-  if (typeof fetch !== 'function' || !navigator.onLine) return;
+  if (typeof fetch !== 'function') return Promise.resolve(false);
+  if (!navigator.onLine) { setAuthServerStatus('offline'); return Promise.resolve(false); }
   const now = Date.now();
-  // Render (plan gratis) se duerme tras ~15 min sin tráfico: se repite cada ~8 min.
-  if (!force && now - compraProAuthLastWarmup < 8 * 60 * 1000) return;
+  if (compraProAuthWarming) return compraProAuthWarming;
+  // Si respondió hace menos de 5 min sigue despierto; no hace falta otra consulta.
+  if (!force && now - compraProAuthLastOk < 5 * 60 * 1000) { setAuthServerStatus('ok'); return Promise.resolve(true); }
+  if (!force && now - compraProAuthLastWarmup < 20 * 1000) return Promise.resolve(false);
   compraProAuthLastWarmup = now;
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = setTimeout(() => { if (controller) controller.abort(); }, 60000);
-  fetch(COMPRA_PRO_AUTH_API + '/health', {
-    method: 'GET',
-    cache: 'no-store',
-    signal: controller ? controller.signal : undefined
-  }).catch(() => {
-    // Solo precalentamiento: nunca bloquear ni mostrar errores al usuario.
-  }).finally(() => clearTimeout(timer));
+  const timer = setTimeout(() => { if (controller) controller.abort(); }, 90000);
+  // Si en 2.5 s no contesta, está dormido: se avisa para que nadie piense que la app se trabó.
+  const slow = setTimeout(() => setAuthServerStatus('waking'), 2500);
+  compraProAuthWarming = fetch(COMPRA_PRO_AUTH_API + '/health', {
+    method: 'GET', cache: 'no-store', signal: controller ? controller.signal : undefined
+  }).then(r => {
+    if (r && r.ok) { compraProAuthLastOk = Date.now(); setAuthServerStatus('ok'); return true; }
+    return false;
+  }).catch(() => false).finally(() => {
+    clearTimeout(timer); clearTimeout(slow); compraProAuthWarming = null;
+  });
+  return compraProAuthWarming;
 }
+window.warmupCompraProAuthServer = warmupCompraProAuthServer;
 
-// Mantener despierto el servidor mientras la app esté abierta y visible,
-// y despertarlo al volver a la pestaña después de un rato.
-setInterval(() => {
-  if (document.visibilityState === 'visible') warmupCompraProAuthServer(false);
-}, 10 * 60 * 1000);
+// Cada 9 minutos, con la ventana visible o no (antes solo con la pestaña visible
+// y por eso el servidor se dormía con la PC bloqueada o minimizada).
+setInterval(() => { warmupCompraProAuthServer(true); }, 9 * 60 * 1000);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') warmupCompraProAuthServer(false);
+});
+window.addEventListener('focus', () => warmupCompraProAuthServer(false));
+window.addEventListener('online', () => warmupCompraProAuthServer(true));
+// En cuanto alguien toca la pantalla de inicio (usuario o contraseña) se despierta.
+document.addEventListener('focusin', (e) => {
+  if (e.target && (e.target.id === 'login-user' || e.target.id === 'login-pass')) warmupCompraProAuthServer(false);
 });
 
 window.addEventListener('DOMContentLoaded', () => {

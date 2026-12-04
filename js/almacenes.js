@@ -482,7 +482,31 @@
     if (!result || result.__timeout || !result.committed) throw new Error('No se confirmó el historial compartido del folio');
     folioHistoryByFolio[key] = result.snapshot.val() || {};
     refreshCrossStoreHistoryView();
+    warnIfFolioRepeated(event, folioHistoryByFolio[key]);
     return true;
+  }
+  // Solo avisa (no cambia ningún número): si por falta de conexión otro equipo
+  // usó el mismo folio en el mismo mes, el usuario lo sabe en ese momento.
+  function warnIfFolioRepeated(event, node) {
+    try {
+      var monthOf = function (d) {
+        if (!d) return '';
+        try { if (typeof getVentaYearMonth === 'function') return getVentaYearMonth(d) || ''; } catch (e) {}
+        return String(d).slice(0, 7);
+      };
+      var mo = monthOf(event.recordDate);
+      if (!mo || !/^F-/i.test(event.folio)) return;
+      var dup = (Array.isArray(node && node.events) ? node.events : []).filter(function (x) {
+        if (!x || x.eventId === event.eventId) return false;
+        if (x.recordId != null && event.recordId != null && String(x.recordId) === String(event.recordId) &&
+            String(x.almacen || '') === String(event.almacen || '')) return false;
+        return monthOf(x.recordDate) === mo;
+      });
+      if (!dup.length) return;
+      var d = dup[0];
+      showToast('Atención: el folio ' + event.folio + ' también se usó este mes en ' + almNombre(d.almacen) +
+        ' (' + (d.type || 'operación') + (d.name ? ', ' + d.name : '') + '). Revisa si hubo un registro sin conexión.', 'warning');
+    } catch (e) {}
   }
   async function writeFolioUsage(payload) {
     var b = sharedBase();
