@@ -1139,6 +1139,7 @@ function refreshCrossStoreHistoryView() {
     valesManuales = applyTombstones(valesManuales, deletedValesManuales);
     movimientos = applyTombstones(movimientos, deletedMovimientos);
     try { syncMovimientoClientesFromVentas(); } catch (e) {}
+    try { if (typeof reconcileStockWithKardex === 'function') reconcileStockWithKardex(); } catch (e) {}
   }
 
   /* Cambia el almacén activo (solo cuentas con acceso a todos). */

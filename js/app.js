@@ -707,7 +707,7 @@ function mergeFirebaseState(remote) {
   deletedUsers = mergeTombstones(deletedUsers, d.deletedUsers);
 
   if (Array.isArray(d.products)) {
-    products = applyTombstones(mergeCollections(products, d.products), deletedProducts);
+    products = applyTombstones(mergeProducts(products, d.products), deletedProducts);
   }
   if (Array.isArray(d.ventas)) {
     ventas = applyTombstones(mergeCollections(ventas, d.ventas), deletedVentas);
@@ -777,7 +777,10 @@ function mergeFirebaseState(remote) {
   valesManuales = applyTombstones(valesManuales, deletedValesManuales);
   movimientos = applyTombstones(movimientos, deletedMovimientos);
   users = applyTombstones(users, deletedUsers);
+  try { reconcileStockWithKardex(); } catch (e) { console.warn('Conciliación Kardex:', e); }
 }
+
+let _unsyncedPushTimer = null;
 
 async function applyFirebaseSnapshot(snapshotData, showMessage = false) {
   if (!snapshotData || !snapshotData.data) return;
@@ -794,6 +797,12 @@ async function applyFirebaseSnapshot(snapshotData, showMessage = false) {
   mergeFirebaseState(snapshotData);
   await saveLocalData();
   refreshCurrentView();
+  if (!_unsyncedPushTimer && localHasUnsyncedChanges(snapshotData.data)) {
+    _unsyncedPushTimer = setTimeout(() => {
+      _unsyncedPushTimer = null;
+      broadcastFullSync(true, true).catch(() => {});
+    }, 2000);
+  }
 
   updateCloudBadge('online', 'En Línea: ' + cloudRoomId + ' · Firebase');
   if (showMessage) showToast('Datos sincronizados en vivo');
@@ -1297,6 +1306,7 @@ async function importBulkExcel(input) {
       const existingIndex = products.findIndex(p => (clave && clave !== 'S/C' && String(p.clave).toLowerCase() === clave.toLowerCase()) || normalizeSearchText(p.descripcion) === normalizeSearchText(descripcion));
 
       if (existingIndex >= 0) {
+        const stockAntes = Number(products[existingIndex].cantidad) || 0;
         products[existingIndex] = {
           ...products[existingIndex],
           precio: precio || products[existingIndex].precio,
@@ -1309,6 +1319,13 @@ async function importBulkExcel(input) {
           unidad: unidad || products[existingIndex].unidad,
           updatedAt: now + r
         };
+        // Un cambio de existencia por Excel también queda en el Kardex; si no,
+        // la conciliación automática lo devolvería al saldo del Kardex.
+        const stockDespues = Number(products[existingIndex].cantidad) || 0;
+        const difExcel = stockDespues - stockAntes;
+        if (colMap.cantidad && Math.abs(difExcel) > 1e-9) {
+          addMov(difExcel > 0 ? 'ENTRADA' : 'SALIDA', products[existingIndex].id, Math.abs(difExcel), 'Carga masiva Excel (ajuste de existencia)', factura, '', { stockBefore: stockAntes, kardexSource: 'CARGA_EXCEL' });
+        }
         updated++;
       } else {
         const newProduct = {
@@ -1577,6 +1594,7 @@ async function init() {
   deletedValesManuales = await idbGetMeta('deletedValesManuales', []);
   deletedMovimientos = await idbGetMeta('deletedMovimientos', []);
   deletedUsers = await idbGetMeta('deletedUsers', []);
+  try { reconcileStockWithKardex(); } catch (e) { console.warn('Conciliación Kardex:', e); }
 
   // El folio guardado es la fuente de verdad.
   // NO se recalcula al iniciar sesión a partir del folio histórico más alto.
@@ -1640,8 +1658,13 @@ async function init() {
   }
 }
 
+let _stockDiffWarned = false;
 function refreshCurrentView() {
   document.getElementById('folio-val').textContent = currentFolio;
+  if (!_stockDiffWarned && lastStockDifferences.length && currentUser && userHasPermission('kardex.adjust')) {
+    _stockDiffWarned = true;
+    setTimeout(() => showToast(lastStockDifferences.length + ' material(es) con existencia distinta al Kardex. Revísalos en Kardex → Conciliación.', 'warning'), 800);
+  }
   renderDashboard();
   renderInventario();
   renderHistorialVentas();
@@ -3467,26 +3490,213 @@ function ensureKardexBaseline(product, stockOverride) {
   product.kardexUpdatedAt = Date.now();
 }
 
+function kardexMovTime(m) {
+  return Number(m && (m.kardexTimestamp || m.timestamp || m.updatedAt)) || 0;
+}
+
+// Recorre el Kardex de UN material desde su saldo inicial. No se recorta a cero
+// a mitad del recorrido: si dos computadoras tienen la hora un poco distinta,
+// una salida puede quedar ordenada antes que su entrada y recortar perdería piezas.
+function kardexWalk(p, ledger, running) {
+  let quantity = Number(p.kardexOpeningQty) || 0;
+  let averageCost = Math.max(0, Number(p.kardexOpeningCost) || 0);
+  ledger.forEach(m => {
+    const q = Math.abs(Number(m.qty) || 0);
+    const t = getMovementTypeLabel(m.type);
+    let unitCost = averageCost;
+    if (t === 'ENTRADA') {
+      unitCost = Math.max(0, Number(m.unitCost) || 0);
+      const nextQty = quantity + q;
+      averageCost = quantity > 0 && nextQty > 0 ? ((quantity * averageCost) + (q * unitCost)) / nextQty : unitCost;
+      quantity = nextQty;
+    } else if (t === 'SALIDA') {
+      quantity = quantity - q;
+    }
+    if (running) running.set(String(m.id), { balanceAfter: quantity, averageCostAfter: averageCost, inventoryValueAfter: Math.max(0, quantity) * averageCost, unitCost });
+  });
+  return { quantity, averageCost, value: Math.max(0, quantity) * averageCost };
+}
+
 function calculateKardexProductState(productId) {
   const p = products.find(x => String(x.id) === String(productId));
   if (!p) return {quantity:0, averageCost:0, value:0};
   ensureKardexBaseline(p);
-  let quantity = Math.max(0, Number(p.kardexOpeningQty) || 0);
-  let averageCost = Math.max(0, Number(p.kardexOpeningCost) || 0);
   const ledger = movimientos.filter(m => String(m.productId) === String(productId) && m.kardexVersion === 1)
-    .sort((a,b) => (Number(a.kardexTimestamp || a.timestamp || a.updatedAt) || 0) - (Number(b.kardexTimestamp || b.timestamp || b.updatedAt) || 0));
-  ledger.forEach(m => {
-    const q = Math.abs(Number(m.qty) || 0);
-    if (getMovementTypeLabel(m.type) === 'ENTRADA') {
-      const c = Math.max(0, Number(m.unitCost) || 0);
-      const nextQty = quantity + q;
-      if (nextQty > 0) averageCost = ((quantity * averageCost) + (q * c)) / nextQty;
-      quantity = nextQty;
-    } else if (getMovementTypeLabel(m.type) === 'SALIDA') {
-      quantity = Math.max(0, quantity - q);
+    .sort((a,b) => kardexMovTime(a) - kardexMovTime(b));
+  return kardexWalk(p, ledger, null);
+}
+
+// Una sola pasada para TODOS los materiales (antes se recorrían todos los
+// movimientos una vez por material, dos veces por cada pintado del Kardex).
+function computeAllKardexStates(withRunning) {
+  const byProduct = new Map();
+  (Array.isArray(movimientos) ? movimientos : []).forEach(m => {
+    if (!m || m.kardexVersion !== 1) return;
+    const k = String(m.productId);
+    if (!byProduct.has(k)) byProduct.set(k, []);
+    byProduct.get(k).push(m);
+  });
+  const states = new Map();
+  const running = withRunning ? new Map() : null;
+  products.forEach(p => {
+    if (!p) return;
+    ensureKardexBaseline(p);
+    const ledger = (byProduct.get(String(p.id)) || []).sort((a,b) => kardexMovTime(a) - kardexMovTime(b));
+    states.set(String(p.id), kardexWalk(p, ledger, running));
+  });
+  return { states, running };
+}
+
+// =============================================================
+// CONCILIACIÓN INVENTARIO ↔ KARDEX
+// El Kardex (movimientos) se combina entre computadoras sin perder nada,
+// porque cada movimiento tiene su propio ID. La existencia del inventario,
+// en cambio, era un solo número por material y la última computadora en
+// guardar lo sobrescribía (por ejemplo, una salida hecha con datos viejos
+// borraba una entrada de otra PC). Por eso el Kardex manda: un material
+// marcado con stockKardex toma su existencia del Kardex automáticamente.
+// =============================================================
+const STOCK_EPS = 1e-6;
+let lastStockDifferences = [];
+
+function reconcileStockWithKardex() {
+  if (!Array.isArray(products) || !products.length) { lastStockDifferences = []; return { corrected: [], pending: [] }; }
+  const { states } = computeAllKardexStates(false);
+  const corrected = [], pending = [];
+  products.forEach(p => {
+    const st = states.get(String(p.id));
+    if (!st) return;
+    const inv = Number(p.cantidad) || 0;
+    const kdx = Math.round(st.quantity * 1000) / 1000;
+    if (Math.abs(inv - kdx) <= STOCK_EPS) {
+      if (!p.stockKardex) p.stockKardex = true;
+      return;
+    }
+    if (p.stockKardex) {
+      corrected.push({ id: p.id, clave: p.clave, descripcion: p.descripcion, antes: inv, ahora: kdx });
+      p.cantidad = kdx;
+    } else {
+      pending.push({ id: p.id, clave: p.clave, descripcion: p.descripcion, unidad: p.unidad, inventario: inv, kardex: kdx, diferencia: kdx - inv });
     }
   });
-  return {quantity, averageCost, value: quantity * averageCost};
+  if (corrected.length) console.info('[Kardex] existencias corregidas desde el Kardex:', corrected);
+  lastStockDifferences = pending;
+  return { corrected, pending };
+}
+
+// Igualar el inventario al Kardex (el Kardex es correcto).
+async function conciliarUsarKardex(id) {
+  if (!requirePermission('kardex.adjust', 'Solo quien tiene permiso de Ajustes de Kardex puede conciliar.')) return;
+  const ids = id === '*' ? lastStockDifferences.map(d => String(d.id)) : [String(id)];
+  if (id === '*' && !confirm('¿Igualar la existencia del inventario al Kardex en ' + ids.length + ' material(es)?')) return;
+  const { states } = computeAllKardexStates(false);
+  const now = Date.now();
+  let n = 0;
+  ids.forEach(pid => {
+    const p = products.find(x => String(x.id) === pid);
+    const st = states.get(pid);
+    if (!p || !st) return;
+    p.cantidad = Math.round(st.quantity * 1000) / 1000;
+    p.stockKardex = true;
+    p.updatedAt = now;
+    n++;
+  });
+  reconcileStockWithKardex();
+  await saveLocalData(); await broadcastFullSync();
+  refreshCurrentView();
+  showToast(n + ' material(es) igualados al Kardex');
+}
+
+// Conservar la existencia del inventario (el conteo físico coincide con el
+// inventario): se registra un ajuste en el Kardex por la diferencia.
+async function conciliarUsarInventario(id) {
+  if (!requirePermission('kardex.adjust', 'Solo quien tiene permiso de Ajustes de Kardex puede conciliar.')) return;
+  const p = products.find(x => String(x.id) === String(id));
+  if (!p) return;
+  const st = calculateKardexProductState(p.id);
+  const inv = Number(p.cantidad) || 0;
+  const diff = inv - st.quantity;
+  if (Math.abs(diff) <= STOCK_EPS) { p.stockKardex = true; return; }
+  if (!confirm('¿Conservar ' + inv + ' en inventario para ' + (p.clave || '') + '? Se registrará un ajuste de ' + (diff > 0 ? '+' : '') + diff + ' en el Kardex.')) return;
+  addMov(diff > 0 ? 'ENTRADA' : 'SALIDA', p.id, Math.abs(diff), 'CONCILIACIÓN: se conserva la existencia del inventario', 'AJUSTE', '',
+    { unitCost: st.averageCost || Number(p.precio) || 0, stockBefore: st.quantity, kardexSource: 'CONCILIACION' });
+  p.cantidad = inv;
+  p.stockKardex = true;
+  p.updatedAt = Date.now();
+  reconcileStockWithKardex();
+  await saveLocalData(); await broadcastFullSync();
+  refreshCurrentView();
+  showToast('Ajuste de conciliación registrado en el Kardex');
+}
+
+function renderStockConciliation() {
+  const section = document.getElementById('section-kardex');
+  if (!section) return;
+  let box = document.getElementById('kardex-conciliacion');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'kardex-conciliacion';
+    const summary = document.getElementById('kardex-summary');
+    section.insertBefore(box, summary || section.firstChild);
+  }
+  const list = lastStockDifferences;
+  if (!list.length) { box.innerHTML = ''; box.style.display = 'none'; return; }
+  const canFix = userHasPermission('kardex.adjust');
+  const fmt = v => Number(v).toLocaleString('es-MX', {maximumFractionDigits:3});
+  box.style.display = 'block';
+  box.innerHTML = `<div class="net-box" style="margin-bottom:14px;border-left:4px solid #d97706;">
+    <div class="net-box-title"><i class="fas fa-scale-unbalanced" style="color:#d97706;"></i> ${list.length} material(es) con existencia distinta entre Inventario y Kardex</div>
+    <div class="net-box-sub">Compara con el conteo físico. <b>Usar Kardex</b> iguala el inventario al Kardex. <b>Conservar inventario</b> registra un ajuste en el Kardex por la diferencia. Después de conciliar, el material se mantiene sincronizado solo.</div>
+    ${canFix ? `<div style="margin:8px 0;"><button class="btn btn-primary btn-sm" onclick="conciliarUsarKardex('*')"><i class="fas fa-check-double"></i> Usar Kardex en todos</button></div>` : '<div class="net-box-sub" style="color:#b45309;">Pide a un administrador que concilie estas diferencias.</div>'}
+    <div class="table-wrap" style="max-height:320px;overflow:auto;"><table><thead><tr><th>Clave</th><th>Material</th><th>Inventario</th><th>Kardex</th><th>Diferencia</th>${canFix ? '<th>Acción</th>' : ''}</tr></thead><tbody>
+    ${list.map(d => `<tr><td><span class="clave-cell">${esc(d.clave || '')}</span></td><td>${esc(d.descripcion || '')}</td><td>${fmt(d.inventario)}</td><td><b>${fmt(d.kardex)}</b></td><td style="font-weight:700;color:${d.diferencia > 0 ? '#047857' : '#b91c1c'};">${d.diferencia > 0 ? '+' : ''}${fmt(d.diferencia)}</td>${canFix ? `<td style="white-space:nowrap;"><button class="btn btn-primary btn-sm" onclick="conciliarUsarKardex('${esc(String(d.id))}')">Usar Kardex</button> <button class="btn btn-outline btn-sm" onclick="conciliarUsarInventario('${esc(String(d.id))}')">Conservar inventario</button></td>` : ''}</tr>`).join('')}
+    </tbody></table></div></div>`;
+}
+
+// Fusión de materiales: además de la regla "gana el más reciente", la marca
+// stockKardex y el saldo inicial del Kardex nunca se pierden por una copia
+// vieja de otra computadora (sin saldo inicial se volvería a crear uno con la
+// existencia de ese momento y el Kardex quedaría descuadrado).
+function mergeProducts(localArr, remoteArr) {
+  const info = new Map();
+  [localArr, remoteArr].forEach(arr => (Array.isArray(arr) ? arr : []).forEach(p => {
+    if (!p || p.id === undefined || p.id === null) return;
+    const k = String(p.id);
+    const cur = info.get(k) || {};
+    if (p.stockKardex) cur.flag = true;
+    if (p.kardexOpeningQty !== undefined && cur.opening === undefined) {
+      cur.opening = { kardexOpeningQty: p.kardexOpeningQty, kardexOpeningCost: p.kardexOpeningCost, kardexOpeningDate: p.kardexOpeningDate, kardexBaselineNote: p.kardexBaselineNote };
+    }
+    info.set(k, cur);
+  }));
+  return mergeCollections(localArr, remoteArr).map(p => {
+    const extra = info.get(String(p.id));
+    if (!extra) return p;
+    let out = p;
+    if (extra.flag && !p.stockKardex) out = { ...out, stockKardex: true };
+    if (out.kardexOpeningQty === undefined && extra.opening) out = { ...out, ...extra.opening };
+    return out;
+  });
+}
+
+// ¿Esta computadora tiene registros que la copia de Firebase todavía no tiene?
+// (por ejemplo, otra PC publicó al mismo tiempo y su copia no incluía nuestra
+// entrada). Si es así hay que volver a publicar; antes se quedaban solo aquí.
+function localHasUnsyncedChanges(remoteData) {
+  if (!remoteData) return false;
+  const check = (localArr, remoteArr) => {
+    if (!Array.isArray(localArr) || !localArr.length) return false;
+    const remoteMap = new Map();
+    (Array.isArray(remoteArr) ? remoteArr : []).forEach(r => { if (r && r.id !== undefined && r.id !== null) remoteMap.set(String(r.id), Number(r.updatedAt) || 0); });
+    return localArr.some(l => {
+      if (!l || l.id === undefined || l.id === null) return false;
+      const k = String(l.id);
+      if (!remoteMap.has(k)) return true;
+      return (Number(l.updatedAt) || 0) > remoteMap.get(k);
+    });
+  };
+  return check(movimientos, remoteData.movimientos) || check(ventas, remoteData.ventas) ||
+    check(products, remoteData.products) || check(valesManuales, remoteData.valesManuales);
 }
 
 function ensureAllKardexBaselines() {
@@ -3508,11 +3718,23 @@ function moneyKardex(value) {
   return '$' + (Number(value) || 0).toLocaleString('es-MX', {minimumFractionDigits:2, maximumFractionDigits:2});
 }
 
-function getKardexRows() {
+function getKardexRows(running) {
+  const run = running || computeAllKardexStates(true).running;
   return movimientos.filter(m => m.kardexVersion === 1).map(m => {
     const p = products.find(x => String(x.id) === String(m.productId));
-    return {...m, _product:p || null};
+    const r = run.get(String(m.id));
+    // Saldo y costo recalculados con TODOS los movimientos ya sincronizados;
+    // el valor guardado al momento del movimiento solo veía los de esa PC.
+    return r ? {...m, ...r, _product:p || null} : {...m, _product:p || null};
   });
+}
+
+function kardexRowDay(m) {
+  if (m.fecha_factura) return String(m.fecha_factura).slice(0,10);
+  const t = Number(m.kardexTimestamp || m.timestamp) || 0;
+  if (!t) return '';
+  const d = new Date(t); // fecha LOCAL (antes UTC: después de las 18:00 caía en el día siguiente)
+  return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
 }
 
 function renderKardex() {
@@ -3525,20 +3747,25 @@ function renderKardex() {
   const to = document.getElementById('kardex-to')?.value || '';
   const type = document.getElementById('kardex-type')?.value || '';
   const sortMode = document.getElementById('kardex-sort')?.value || 'reciente';
-  const allRows = getKardexRows();
+  reconcileStockWithKardex();
+  renderStockConciliation();
+  const { states, running } = computeAllKardexStates(true);
+  const allRows = getKardexRows(running);
   let filtered = allRows.filter(m => {
     const haystack = normalizeSearchText([m.folio,m.clave,m.desc,m.cliente,m.note,m.user,m.kardexSource].join(' '));
-    const day = String(m.fecha_factura || (m.kardexTimestamp ? new Date(m.kardexTimestamp).toISOString().slice(0,10) : '')).slice(0,10);
+    const day = kardexRowDay(m);
     const matchText = !q || q.split(/\s+/).every(w => haystack.includes(w));
-    return matchText && (!from || day >= from) && (!to || day <= to) && (!type || getMovementTypeLabel(m.type) === type);
+    const isAdjust = /AJUSTE|CONCILIACION/.test(String(m.kardexSource || ''));
+    const matchType = !type || (type === 'AJUSTE' ? isAdjust : getMovementTypeLabel(m.type) === type);
+    return matchText && (!from || day >= from) && (!to || day <= to) && matchType;
   });
   filtered.sort((a,b) => {
     const diff = Number(b.kardexTimestamp || b.timestamp || b.updatedAt) - Number(a.kardexTimestamp || a.timestamp || a.updatedAt);
     return sortMode === 'antiguo' ? -diff : diff;
   });
 
-  const totalUnits = products.reduce((sum,p) => sum + (calculateKardexProductState(p.id).quantity || 0), 0);
-  const totalValue = products.reduce((sum,p) => sum + (calculateKardexProductState(p.id).value || 0), 0);
+  let totalUnits = 0, totalValue = 0;
+  states.forEach(st => { totalUnits += st.quantity || 0; totalValue += st.value || 0; });
   const entryCount = allRows.filter(m => m.type === 'ENTRADA').length;
   const exitCount = allRows.filter(m => m.type === 'SALIDA').length;
   const summary = document.getElementById('kardex-summary');
@@ -3565,7 +3792,7 @@ function renderKardex() {
       <td><small>${esc(m.user || 'Sistema')}</small></td></tr>`;
   }).join('');
   const count = document.getElementById('kardex-count');
-  if (count) count.textContent = `Mostrando ${Math.min(filtered.length,500)} de ${filtered.length} movimientos con costo y saldo. Los movimientos previos a la activación se conservan en el historial general, pero no se recalculan como Kardex valorizado.`;
+  if (count) count.textContent = `Mostrando ${Math.min(filtered.length,500)} de ${filtered.length} movimientos con costo y saldo. Los movimientos previos a la activación se conservan en el historial general, pero no se recalculan como Kardex valorizado. La existencia de cada renglón se recalcula con todos los movimientos sincronizados.`;
   const tools = document.getElementById('kardex-admin-tools');
   if (tools) {
     tools.style.display = userHasPermission('kardex.adjust') || userHasPermission('reports.export') ? 'flex' : 'none';
@@ -3626,7 +3853,8 @@ async function exportKardexExcel() {
   if (!requirePermission('reports.export')) return;
   const rows = getKardexRows().sort((a,b)=>(a.kardexTimestamp||0)-(b.kardexTimestamp||0));
   const detailRows = rows.map(m => [m.date,m.folio,m.type,m.clave,m.desc,m.qty,m.unitCost,m.totalCost,m.balanceAfter,m.averageCostAfter,m.inventoryValueAfter,m.user,m.note]);
-  const stockRows = products.map(p => { const st=calculateKardexProductState(p.id); return [p.clave,p.descripcion,p.unidad,st.quantity,st.averageCost,st.value,p.kardexOpeningDate || '']; });
+  const kStates = computeAllKardexStates(false).states;
+  const stockRows = products.map(p => { const st=kStates.get(String(p.id)) || {quantity:0,averageCost:0,value:0}; return [p.clave,p.descripcion,p.unidad,st.quantity,st.averageCost,st.value,p.kardexOpeningDate || '']; });
   await downloadStyledWorkbook([
     {name:'Movimientos Kardex',headers:['Fecha','Folio / Ref.','Tipo','Clave','Material','Cantidad','Costo unitario','Costo total','Existencia','Costo promedio','Valor saldo','Usuario','Observaciones'],widths:[20,18,14,16,42,14,16,16,14,16,18,22,40],rows:detailRows},
     {name:'Resumen inventario',headers:['Clave','Material','Unidad','Existencia','Costo promedio','Valor inventario','Fecha saldo inicial'],widths:[18,48,14,14,18,20,20],rows:stockRows}
@@ -3666,19 +3894,25 @@ function saveMovChanges() {
   m.note = document.getElementById('mov-nota').value;
   m.updatedAt = Date.now();
   closeModal('modal-movimiento');
+  reconcileStockWithKardex();
   broadcastFullSync();
-  renderMovimientos();
-  showToast('Movimiento actualizado');
+  renderMovimientos(); renderInventario(); renderKardex();
+  showToast(m.kardexVersion === 1 ? 'Movimiento actualizado; la existencia se recalculó con el Kardex' : 'Movimiento actualizado');
 }
 
 function deleteMov(id) {
   if (!requirePermission('movements.edit')) return;
-  if (confirm('¿Eliminar este registro de movimiento? No afectara el stock actual.')) {
-    const target = movimientos.find(x => String(x.id) === String(id));
+  const target = movimientos.find(x => String(x.id) === String(id));
+  const affectsStock = target && target.kardexVersion === 1;
+  const msg = affectsStock
+    ? '¿Eliminar este movimiento del Kardex? La existencia del material se recalculará sin él. Si solo quieres corregir una cantidad, es mejor un "Ajuste manual" en Kardex.'
+    : '¿Eliminar este registro de movimiento? No afectara el stock actual.';
+  if (confirm(msg)) {
     movimientos = movimientos.filter(x => String(x.id) !== String(id)); 
     markDeleted(deletedMovimientos, target ? target.id : id);
+    reconcileStockWithKardex();
     broadcastFullSync();
-    renderMovimientos(); 
+    renderMovimientos(); renderInventario(); 
     showToast('Registro eliminado', 'error');
   }
 }
@@ -5818,6 +6052,13 @@ async function importValeInventoryExcel(input) {
           existencia,
           updatedAt: now + r
         };
+        // Un cambio de existencia por Excel también queda en el Kardex; si no,
+        // la conciliación automática lo devolvería al saldo del Kardex.
+        const stockDespues = Number(products[existingIndex].cantidad) || 0;
+        const difExcel = stockDespues - stockAntes;
+        if (colMap.cantidad && Math.abs(difExcel) > 1e-9) {
+          addMov(difExcel > 0 ? 'ENTRADA' : 'SALIDA', products[existingIndex].id, Math.abs(difExcel), 'Carga masiva Excel (ajuste de existencia)', factura, '', { stockBefore: stockAntes, kardexSource: 'CARGA_EXCEL' });
+        }
         updated++;
       } else {
         valesInventario.push(normalizeValeInventoryItem({

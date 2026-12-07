@@ -1,0 +1,32 @@
+CAMBIOS 07-dic-2026 · Sincronización Inventario ↔ Kardex
+=========================================================
+PROBLEMA (ej. ELECTRODO ADULTO DESECHABLE 31050522: Kardex 2,930 / Inventario 130)
+  - Los movimientos del Kardex se combinan entre computadoras sin perderse (cada uno
+    tiene su propio ID). Pero la existencia del inventario era UN número por material
+    y ganaba la última computadora en guardar. Si una PC hacía una salida con datos
+    viejos (sin haber recibido una entrada de otra PC), su número sobrescribía la
+    entrada: el Kardex la conservaba y el inventario no. Así se "perdieron" 2,800 pzas.
+
+CORRECCIÓN
+  1) El Kardex manda: cada material conciliado (marca stockKardex) toma su existencia
+     del Kardex después de cada sincronización. Ya no se puede volver a perder una entrada.
+  2) Pantalla Kardex → recuadro "Conciliación": lista los materiales con diferencia.
+     · Usar Kardex (o "Usar Kardex en todos"): iguala el inventario al Kardex.
+     · Conservar inventario: registra un ajuste en el Kardex por la diferencia.
+     Solo usuarios con permiso "Ajustes de Kardex". Al administrador le sale un aviso.
+  3) Si otra PC publicó una copia sin nuestros movimientos, esta PC vuelve a publicar
+     sola (antes se quedaban solo en esa computadora hasta el siguiente guardado).
+  4) Fusión: una copia vieja ya no borra el saldo inicial del Kardex de un material.
+  5) El saldo del Kardex ya no se recorta a 0 si dos PCs tienen la hora desfasada.
+  6) Columna "Existencia" del Kardex, exportación e impresión: se recalculan con todos
+     los movimientos sincronizados.
+  7) Carga masiva Excel: si cambia la existencia de un material, se registra en Kardex.
+  8) Editar o eliminar un movimiento del Kardex recalcula la existencia (avisa antes).
+  9) Filtro "Ajustes" del Kardex no mostraba nada; ahora sí.
+ 10) Filtro por fecha del Kardex usaba hora UTC (después de las 18:00 caía al día siguiente).
+ 11) Kardex más rápido: se calcula en una sola pasada (antes 2 recorridos por material).
+
+AL SUBIR: Ctrl+F5 en TODAS las computadoras (app.js y almacenes.js v20261207-kardex-sync-1,
+shell v26). Una PC con la versión anterior puede seguir sobrescribiendo existencias.
+Después, entra como administrador a Kardex y concilia la lista (comparar con conteo físico).
+No requiere cambios en las reglas de Firebase ni en el servidor de Render.
