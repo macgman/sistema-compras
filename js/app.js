@@ -914,6 +914,8 @@ async function firebaseConnectRoomInner() {
       } else {
         updateCloudBadge('offline', 'Error de Firebase: revisa reglas/red');
         showToast('Firebase rechazó la conexión. Revisa las reglas de Realtime Database.', 'error');
+        // Si la causa es la licencia (bloqueada o vencida), se muestra su pantalla.
+        try { if (typeof window.licenciaRevisar === 'function') window.licenciaRevisar(true); } catch (_) {}
       }
     });
 
@@ -934,6 +936,11 @@ function initPeerNetwork() {
 
 async function saveCloudRoom() {
   if (!requirePermission('settings.connection.edit')) return;
+  // Los clientes con licencia tienen su sala asignada por el servidor: no se puede cambiar a mano.
+  if (typeof window.licenciaSalaFija === 'function' && window.licenciaSalaFija()) {
+    showToast('La sala de tu empresa la asigna tu licencia y no se puede cambiar. Para otra computadora usa "Activar este equipo" con tu clave.', 'error');
+    return;
+  }
   const input = document.getElementById('cloud-room-input').value.trim();
   if (!input) {
     showToast('Ingrese una clave de sala', 'error');
@@ -1795,7 +1802,7 @@ async function attemptLoginMulti() {
         response = await fetch(COMPRA_PRO_AUTH_API + '/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username, password, roomId }),
+          body: JSON.stringify({ username, password, roomId, deviceId: typeof window.compraDeviceId === 'function' ? window.compraDeviceId() : '' }),
           signal: controller ? controller.signal : undefined,
           cache: 'no-store'
         });
@@ -1817,6 +1824,12 @@ async function attemptLoginMulti() {
     try { result = await response.json(); } catch (_) {}
 
     if (!response.ok || !result.ok || !result.token || !result.user) {
+      // Licencia bloqueada/vencida o equipo sin activar: pantalla de licencia.
+      if (result.code && typeof window.licenciaBloqueo === 'function' &&
+          ['LICENCIA_BLOQUEADA','LICENCIA_VENCIDA','EQUIPO_NO_ACTIVADO','SIN_LICENCIA'].includes(result.code)) {
+        window.licenciaBloqueo(result.code, result.error);
+        return;
+      }
       const message = result.error || (response.status === 401
         ? 'Usuario o contraseña incorrectos.'
         : `El servidor rechazó el acceso (HTTP ${response.status}).`);
@@ -1846,6 +1859,7 @@ async function attemptLoginMulti() {
       almacenId: result.user.almacenId || undefined
     };
     normalizeUserPermissions(currentUser);
+    if (typeof window.licenciaGuardar === 'function') window.licenciaGuardar(result.licencia || null);
     if (typeof almacenesAfterLogin === 'function') await almacenesAfterLogin(currentUser);
 
     sessionStorage.setItem(STORAGE_PREFIX + 'session', JSON.stringify(currentUser));
@@ -3867,7 +3881,7 @@ function printKardex() {
   const win = window.open('', '_blank');
   if (!win) { showToast('Permita las ventanas emergentes para imprimir el Kardex','error'); return; }
   const body = rows.map(m=>`<tr><td>${esc(m.date)}</td><td>${esc(m.folio||'')}</td><td>${esc(m.type)}</td><td>${esc(m.clave)}</td><td>${esc(m.desc)}</td><td>${m.qty}</td><td>${moneyKardex(m.unitCost)}</td><td>${m.balanceAfter}</td><td>${moneyKardex(m.averageCostAfter)}</td><td>${moneyKardex(m.inventoryValueAfter)}</td></tr>`).join('');
-  win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Kardex COMPRA PRO</title><style>body{font:12px Arial;padding:20px;color:#111}h2{margin:0 0 8px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #bbb;padding:6px;text-align:left}th{background:#e8f5ee} @page{size:landscape;margin:12mm}</style></head><body><h2>KARDEX DE ALMACÉN</h2><p>Método: costo promedio ponderado · Fecha de impresión: ${new Date().toLocaleString('es-MX')}</p><table><thead><tr><th>Fecha</th><th>Folio</th><th>Tipo</th><th>Clave</th><th>Material</th><th>Cant.</th><th>Costo unit.</th><th>Existencia</th><th>Promedio</th><th>Valor saldo</th></tr></thead><tbody>${body}</tbody></table></body></html>`);
+  win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Kardex COMPRA PRO</title><style>body{font:12px Arial;padding:20px;color:#111}h2{margin:0 0 8px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #bbb;padding:6px;text-align:left}th{background:#e8f5ee} @page{size:landscape;margin:12mm}</style></head><body>${typeof window.empresaEncabezado === 'function' ? window.empresaEncabezado() : ''}<h2>KARDEX DE ALMACÉN</h2><p>Método: costo promedio ponderado · Fecha de impresión: ${new Date().toLocaleString('es-MX')}</p><table><thead><tr><th>Fecha</th><th>Folio</th><th>Tipo</th><th>Clave</th><th>Material</th><th>Cant.</th><th>Costo unit.</th><th>Existencia</th><th>Promedio</th><th>Valor saldo</th></tr></thead><tbody>${body}</tbody></table></body></html>`);
   win.document.close(); win.focus(); setTimeout(()=>win.print(),300);
 }
 

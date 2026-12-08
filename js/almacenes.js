@@ -1325,7 +1325,10 @@ function refreshCrossStoreHistoryView() {
       wrap.id = 'alm-wrap';
       bar.insertBefore(wrap, bar.firstChild);
     }
-    if (userAlm(u) === ALL) {
+    // Plan de un solo almacén: no se ofrece el almacén nuevo.
+    var multiOk = !(window.compraLicencia && window.compraLicencia.multiAlmacen === false);
+    if (!multiOk && active !== 'ALM1' && !switching) { setTimeout(function () { switchAlmacen('ALM1'); }, 0); }
+    if (userAlm(u) === ALL && multiOk) {
       wrap.innerHTML = '<i class="fas fa-warehouse"></i><select id="alm-switch" title="Cambiar de almacén">' +
         Object.keys(ALM).map(function (k) { return '<option value="' + k + '"' + (k === active ? ' selected' : '') + '>' + ALM[k].nombre + '</option>'; }).join('') + '</select>';
       document.getElementById('alm-switch').onchange = function () { switchAlmacen(this.value); };

@@ -1,0 +1,9 @@
+CAMBIOS 07-dic-2026 · Licencias (ver GUIA-LICENCIAS.txt)
+- js/licencia.js (nuevo): pantalla "Activar este equipo" con clave, creación del administrador en el
+  primer equipo, "Solicitar activación", pantalla de acceso suspendido/vencido, aviso de vencimiento
+  (15 días antes), datos de la licencia en el inicio de sesión, límite de usuarios del plan al dar de alta.
+- app.js: el inicio de sesión envía el identificador del equipo y muestra la pantalla de licencia si el
+  servidor la rechaza; si Firebase niega el acceso se revisa la licencia.
+- almacenes.js: con plan de 1 almacén no se ofrece el almacén nuevo.
+- database.rules.licencias.json (nuevo): cada sesión solo abre SU sala y solo con licencia activa y vigente.
+- Versiones: app.js / almacenes.js / licencia.js v20261207-licencias-1, shell v27. Ctrl+F5 en cada PC.
