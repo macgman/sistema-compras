@@ -216,3 +216,64 @@ html:not([data-theme=dark]) .venta-empty{color:#64748b!important}
   .inventario-table td:nth-child(7){flex:1 1 100%;margin-top:4px}
   #inv-tbody td:last-child > div .btn{flex:1 1 calc(50% - 4px);font-size:.8rem!important;padding:8px!important}
 }
+
+/* ===== Kardex compacto (cabe en la ventana sin deslizar a los lados) ===== */
+#section-kardex .kx-table{width:100%;font-size:.8rem}
+#section-kardex .kx-table th{font-size:.66rem!important;padding:8px 6px!important;white-space:nowrap;letter-spacing:.02em}
+#section-kardex .kx-table td{padding:6px 6px!important;vertical-align:middle;line-height:1.25}
+#section-kardex .kx-num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+#section-kardex .kx-date{white-space:nowrap;font-size:.74rem;color:#475569}
+#section-kardex .kx-date b{display:block;color:#0f172a;font-weight:700;font-size:.78rem}
+#section-kardex .kx-folio b{display:block;white-space:nowrap}
+#section-kardex .kx-folio small,#section-kardex .kx-mat small{display:block;color:#64748b;font-size:.7rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px}
+#section-kardex .kx-mat{min-width:170px}
+#section-kardex .kx-table .badge{font-size:.62rem;padding:2px 7px}
+#section-kardex .kx-table .clave-cell{font-size:.72rem;padding:2px 6px;white-space:nowrap}
+#section-kardex .kx-prom{display:block;color:#64748b;font-size:.7rem}
+#section-kardex .kx-user{display:block;font-size:.68rem;color:#64748b;white-space:nowrap;max-width:105px;overflow:hidden;text-overflow:ellipsis}
+#section-kardex .kx-tipo{display:block;font-size:.62rem;font-weight:800;text-transform:uppercase;letter-spacing:.03em}
+#section-kardex .kx-tipo.in{color:#047857}#section-kardex .kx-tipo.out{color:#b91c1c}
+#section-kardex .kx-mat{min-width:150px!important}
+/* Aviso de conciliación plegable */
+.kx-alert{background:#fffbeb;border:1px solid #fcd34d;border-left:4px solid #d97706;border-radius:12px;padding:8px 12px;margin:0 0 10px}
+.kx-alert-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.86rem;color:#92400e}
+.kx-alert-head .grow{flex:1}
+.kx-alert table{font-size:.78rem;width:100%}
+.kx-alert th{font-size:.64rem!important;padding:6px!important}
+.kx-alert td{padding:4px 6px!important}
+.kx-alert .table-wrap{max-height:230px!important;margin-top:8px}
+.kx-link{background:none;border:0;color:#047857;font-weight:800;cursor:pointer;font-size:.82rem;padding:2px 4px}
+.kx-mini{padding:3px 8px!important;font-size:.72rem!important;min-height:0!important;height:auto!important}
+/* Materiales encontrados en tarjetas compactas */
+.kx-found{margin:0 0 10px;background:var(--card,#fff);border:1px solid var(--border,#e2e8f0);border-radius:12px;padding:8px 10px}
+.kx-found-head{display:flex;align-items:center;gap:8px;font-size:.84rem;font-weight:800;color:#065f46}
+.kx-found-head small{font-weight:600;color:#b45309}
+.kx-found-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px;margin-top:6px;max-height:142px;overflow:auto}
+.kx-card{display:block;text-align:left;border:1px solid #e2e8f0;background:#f8fafc;border-radius:10px;padding:5px 8px;cursor:pointer;font:inherit;color:inherit;min-width:0}
+.kx-card:hover{border-color:#10b981;background:#ecfdf5}
+.kx-card.dif{border-color:#fcd34d;background:#fffbeb}
+.kx-card .t{display:flex;gap:6px;align-items:center;font-size:.78rem;font-weight:700;min-width:0}
+.kx-card .t span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kx-card .c{font-family:ui-monospace,Consolas,monospace;font-size:.68rem;background:#d1fae5;color:#065f46;border-radius:5px;padding:0 5px;flex:none}
+.kx-card .d{font-size:.7rem;color:#475569;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kx-card .d b{color:#0f172a}.kx-card .d .s{color:#b91c1c}.kx-card .d .e{color:#047857}
+html[data-theme=dark] .kx-alert{background:#2a2111;border-color:#a16207}
+html[data-theme=dark] .kx-card{background:#111a2b;border-color:#334155}
+html[data-theme=dark] .kx-card .d b{color:#e2e8f0}
+/* Kardex: encabezado, totales y filtros más bajos */
+#section-kardex > .net-box:first-child{padding:10px 16px!important;margin-bottom:10px!important}
+#section-kardex > .net-box:first-child .net-box-title{font-size:1rem!important;margin-bottom:2px!important}
+#section-kardex > .net-box:first-child .net-box-sub{font-size:.74rem!important;margin:0!important}
+#kardex-summary{gap:8px!important;margin-bottom:10px!important}
+#kardex-summary .net-box{padding:7px 12px!important}
+#kardex-summary .net-box > div:first-child{font-size:.7rem!important}
+#kardex-summary .net-box > div:last-child{font-size:1.02rem!important;margin-top:1px!important}
+#section-kardex .toolbar{padding:8px 10px!important;gap:6px!important;margin-bottom:10px!important}
+#section-kardex .toolbar .search-box{min-width:200px!important;flex:2 1 220px!important}
+#section-kardex .toolbar input[type=date]{min-width:0!important;width:150px;flex:0 0 150px}
+#section-kardex .toolbar select{flex:0 1 auto;width:auto}
+#section-kardex .toolbar :is(input,select,.search-box input){height:38px!important}
+#kardex-admin-tools{margin:0 0 10px!important;padding:6px 10px!important}
+#kardex-admin-tools .btn{padding:6px 12px!important;font-size:.8rem!important}
+#kardex-count{font-size:.72rem!important}
+@media (max-width:1100px){#section-kardex .toolbar .search-box{flex-basis:100%!important}}

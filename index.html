@@ -45,7 +45,7 @@
 <link rel="icon" type="image/svg+xml" href="icon.svg">
 <script>try{var t=localStorage.getItem('wr-theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
 <link rel="stylesheet" href="css/capa-web.css?v=20261112-historial-mes-master-switch-1">
-<link rel="stylesheet" href="css/mejoras.css?v=20261203-v31-1">
+<link rel="stylesheet" href="css/mejoras.css?v=20261207-kardex-compacto-1">
 </head>
 <body>
 <div id="wr-splash"><i class="fas fa-boxes-stacked" style="font-size:2.6rem;color:#6ee7b7"></i><b>COMPRA</b><div class="wr-spin"></div></div>
@@ -526,7 +526,7 @@
         <button class="btn btn-outline" onclick="exportKardexExcel()"><i class="fas fa-file-excel"></i> Exportar Excel</button>
         <button class="btn btn-outline" onclick="printKardex()"><i class="fas fa-print"></i> Imprimir</button>
       </div>
-      <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Folio / Referencia</th><th>Tipo</th><th>Clave</th><th>Material</th><th>Entrada</th><th>Salida</th><th>Existencia</th><th>Costo unit.</th><th>Promedio</th><th>Valor saldo</th><th>Usuario</th></tr></thead><tbody id="kardex-tbody"></tbody></table></div>
+      <div class="table-wrap kx-wrap"><table class="kx-table"><thead><tr><th>Fecha · Usuario</th><th>Folio / Área</th><th>Clave</th><th>Material</th><th class="kx-num">Movimiento</th><th class="kx-num">Existencia</th><th class="kx-num">Costo · Prom.</th><th class="kx-num">Valor saldo</th></tr></thead><tbody id="kardex-tbody"></tbody></table></div>
       <div id="kardex-count" style="font-size:.82rem;color:#64748b;margin-top:8px;"></div>
     </div>
 
@@ -982,7 +982,7 @@
 
 <div id="toast"></div>
 
-<script src="js/app.js?v=20261207-sync-rapido-2"></script>
+<script src="js/app.js?v=20261207-kardex-compacto-1"></script>
 <script src="js/almacenes.js?v=20261207-sync-rapido-1"></script>
 
 <script id="pro-ui-js" src="js/pro-ui.js?v=20261112-historial-mes-master-switch-1"></script>

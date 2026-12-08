@@ -3812,20 +3812,32 @@ function renderStockConciliation() {
   }
   const list = lastStockDifferences;
   const canFix = userHasPermission('kardex.adjust');
+  let open = false; try { open = sessionStorage.getItem(STORAGE_PREFIX + 'kx_conc_open') === '1'; } catch (e) {}
   // Solo se vuelve a dibujar si la lista cambió (no en cada letra del buscador).
-  const sig = canFix + '|' + list.map(d => d.id + ':' + d.inventario + ':' + d.kardex).join(',');
+  const sig = canFix + '|' + open + '|' + list.map(d => d.id + ':' + d.inventario + ':' + d.kardex).join(',');
   if (box.dataset.sig === sig) return;
   box.dataset.sig = sig;
   if (!list.length) { box.innerHTML = ''; box.style.display = 'none'; return; }
   const fmt = v => Number(v).toLocaleString('es-MX', {maximumFractionDigits:3});
   box.style.display = 'block';
-  box.innerHTML = `<div class="net-box" style="margin-bottom:14px;border-left:4px solid #d97706;">
-    <div class="net-box-title"><i class="fas fa-scale-unbalanced" style="color:#d97706;"></i> ${list.length} material(es) con existencia distinta entre Inventario y Kardex</div>
-    <div class="net-box-sub">Compara con el conteo físico. <b>Usar Kardex</b> iguala el inventario al Kardex. <b>Conservar inventario</b> registra un ajuste en el Kardex por la diferencia. Después de conciliar, el material se mantiene sincronizado solo.</div>
-    ${canFix ? `<div style="margin:8px 0;"><button class="btn btn-primary btn-sm" onclick="conciliarUsarKardex('*')"><i class="fas fa-check-double"></i> Usar Kardex en todos</button></div>` : '<div class="net-box-sub" style="color:#b45309;">Pide a un administrador que concilie estas diferencias.</div>'}
-    <div class="table-wrap" style="max-height:320px;overflow:auto;"><table><thead><tr><th>Clave</th><th>Material</th><th>Inventario</th><th>Kardex</th><th>Diferencia</th>${canFix ? '<th>Acción</th>' : ''}</tr></thead><tbody>
-    ${list.map(d => `<tr><td><span class="clave-cell">${esc(d.clave || '')}</span></td><td>${esc(d.descripcion || '')}</td><td>${fmt(d.inventario)}</td><td><b>${fmt(d.kardex)}</b></td><td style="font-weight:700;color:${d.diferencia > 0 ? '#047857' : '#b91c1c'};">${d.diferencia > 0 ? '+' : ''}${fmt(d.diferencia)}</td>${canFix ? `<td style="white-space:nowrap;">${d.negativo ? '<small style="color:#b91c1c;font-weight:700;">Kardex negativo: revisa salidas</small><br>' : `<button class="btn btn-primary btn-sm" onclick="conciliarUsarKardex('${esc(String(d.id))}')">Usar Kardex</button> `}<button class="btn btn-outline btn-sm" onclick="conciliarUsarInventario('${esc(String(d.id))}')">Conservar inventario</button></td>` : ''}</tr>`).join('')}
-    </tbody></table></div></div>`;
+  box.innerHTML = `<div class="kx-alert">
+    <div class="kx-alert-head"><i class="fas fa-scale-unbalanced"></i>
+      <span class="grow"><b>${list.length} material(es)</b> con existencia distinta entre Inventario y Kardex${canFix ? '' : ' · pide a un administrador que las concilie'}</span>
+      <button class="kx-link" onclick="kardexToggleConciliacion()">${open ? 'Ocultar ▴' : 'Ver detalle ▾'}</button>
+      ${canFix ? `<button class="btn btn-primary btn-sm kx-mini" onclick="conciliarUsarKardex('*')"><i class="fas fa-check-double"></i> Usar Kardex en todos</button>` : ''}
+    </div>
+    ${open ? `<div style="font-size:.74rem;color:#92400e;margin-top:4px;">Compara con el conteo físico. <b>Usar Kardex</b> iguala el inventario; <b>Conservar inventario</b> registra un ajuste en el Kardex.</div>
+    <div class="table-wrap"><table><thead><tr><th>Clave</th><th>Material</th><th class="kx-num">Inventario</th><th class="kx-num">Kardex</th><th class="kx-num">Dif.</th>${canFix ? '<th>Acción</th>' : ''}</tr></thead><tbody>
+    ${list.map(d => `<tr><td><span class="clave-cell">${esc(d.clave || '')}</span></td><td>${esc(d.descripcion || '')}</td><td class="kx-num">${fmt(d.inventario)}</td><td class="kx-num"><b>${fmt(d.kardex)}</b></td><td class="kx-num" style="font-weight:700;color:${d.diferencia > 0 ? '#047857' : '#b91c1c'};">${d.diferencia > 0 ? '+' : ''}${fmt(d.diferencia)}</td>${canFix ? `<td style="white-space:nowrap;">${d.negativo ? '<small style="color:#b91c1c;font-weight:700;">Kardex negativo</small> ' : `<button class="btn btn-primary btn-sm kx-mini" onclick="conciliarUsarKardex('${esc(String(d.id))}')">Usar Kardex</button> `}<button class="btn btn-outline btn-sm kx-mini" onclick="conciliarUsarInventario('${esc(String(d.id))}')">Conservar inventario</button></td>` : ''}</tr>`).join('')}
+    </tbody></table></div>` : ''}
+  </div>`;
+}
+function kardexToggleConciliacion() {
+  try {
+    const k = STORAGE_PREFIX + 'kx_conc_open';
+    sessionStorage.setItem(k, sessionStorage.getItem(k) === '1' ? '0' : '1');
+  } catch (e) {}
+  renderStockConciliation();
 }
 
 // Fusión de materiales: además de la regla "gana el más reciente", la marca
@@ -3971,18 +3983,20 @@ function renderKardexMateriales(q, match, filtered, states) {
     stats.set(k, st);
   });
   const fmt = v => Number(v || 0).toLocaleString('es-MX', { maximumFractionDigits: 3 });
+  const fday = t => { const d = new Date(t); return d.toLocaleDateString('es-MX', { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' }); };
   const list = match.list.slice(0, 60);
   box.style.display = 'block';
-  box.innerHTML = `<div class="net-box" style="margin:0 0 12px;padding:12px 14px;">
-    <div class="net-box-title" style="font-size:.95rem;"><i class="fas fa-boxes-stacked" style="color:#059669;"></i> Materiales encontrados: ${match.list.length}${match.fuzzy ? ' <small style="color:#b45309;font-weight:700;">(no hubo coincidencia exacta; se muestran nombres parecidos)</small>' : ''}</div>
-    ${match.list.length ? `<div class="table-wrap" style="max-height:300px;overflow:auto;margin-top:8px;"><table><thead><tr><th>Clave</th><th>Material</th><th>Inventario</th><th>Kardex</th><th>Entradas</th><th>Salidas</th><th>Movs.</th><th>Último movimiento</th><th></th></tr></thead><tbody>
-    ${list.map(p => { const st = stats.get(String(p.id)) || { e: 0, s: 0, n: 0, last: 0 }; const k = states.get(String(p.id)); return `<tr>
-      <td><span class="clave-cell">${esc(p.clave || '')}</span></td><td>${esc(p.descripcion || '')}</td>
-      <td style="font-weight:700;">${fmt(p.cantidad)}</td><td>${k ? fmt(k.quantity) : '—'}</td>
-      <td style="color:#047857;">${st.e ? fmt(st.e) : '—'}</td><td style="color:#b91c1c;">${st.s ? fmt(st.s) : '—'}</td><td>${st.n || '<small style="color:#94a3b8;">Sin movimientos</small>'}</td>
-      <td><small>${st.last ? new Date(st.last).toLocaleString('es-MX') : '—'}</small></td>
-      <td><button class="btn btn-outline btn-sm" onclick="kardexVerMaterial('${esc(String(p.id))}')">Ver solo este</button></td></tr>`; }).join('')}
-    </tbody></table></div>${match.list.length > 60 ? `<small style="color:#64748b;">Se muestran 60 de ${match.list.length}; escribe más palabras para acotar.</small>` : ''}` : '<div style="color:#64748b;margin-top:6px;">Ningún material coincide. Revisa cómo está escrito.</div>'}
+  box.innerHTML = `<div class="kx-found">
+    <div class="kx-found-head"><i class="fas fa-boxes-stacked"></i> Materiales encontrados: ${match.list.length}${match.fuzzy ? ' <small>(nombres parecidos)</small>' : ''}<span style="flex:1"></span><small style="color:#64748b;font-weight:600;">Toca uno para ver solo sus movimientos</small></div>
+    ${match.list.length ? `<div class="kx-found-grid">${list.map(p => {
+      const st = stats.get(String(p.id)) || { e: 0, s: 0, n: 0, last: 0 };
+      const k = states.get(String(p.id));
+      const kq = k ? Math.round(k.quantity * 1000) / 1000 : null;
+      const dif = kq !== null && Math.abs((Number(p.cantidad) || 0) - kq) > 1e-6;
+      return `<button type="button" class="kx-card${dif ? ' dif' : ''}" onclick="kardexVerMaterial('${esc(String(p.id))}')" title="${esc(p.descripcion || '')}">
+        <div class="t"><span class="c">${esc(p.clave || 'S/C')}</span><span>${esc(p.descripcion || '')}</span></div>
+        <div class="d">Inv <b>${fmt(p.cantidad)}</b> · Kdx <b>${kq === null ? '—' : fmt(kq)}</b>${dif ? ' ⚠' : ''} · ${st.n ? `<span class="e">↑${fmt(st.e)}</span> <span class="s">↓${fmt(st.s)}</span> · ${st.n} movs · ${fday(st.last)}` : 'sin movimientos'}</div>
+      </button>`; }).join('')}</div>${match.list.length > 60 ? `<small style="color:#64748b;">Se muestran 60 de ${match.list.length}; escribe más palabras para acotar.</small>` : ''}` : '<div style="color:#64748b;font-size:.82rem;margin-top:4px;">Ningún material coincide. Revisa cómo está escrito.</div>'}
   </div>`;
 }
 function kardexVerMaterial(id) {
@@ -4054,16 +4068,21 @@ function renderKardex() {
     const entrada = tipo === 'ENTRADA' ? Number(m.qty)||0 : 0;
     const salida = tipo === 'SALIDA' ? Number(m.qty)||0 : 0;
     const status = m.costStatus === 'SIN_COSTO' ? '<small style="color:#b45309;">Sin costo</small>' : moneyKardex(m.unitCost);
+    const t = Number(m.kardexTimestamp || m.timestamp) || 0;
+    const d = t ? new Date(t) : null;
+    const fecha = d ? `<b>${d.toLocaleDateString('es-MX', {day:'2-digit', month:'2-digit', year:'2-digit'})}</b>${d.toLocaleTimeString('es-MX', {hour:'2-digit', minute:'2-digit'})}` : esc(m.date || '');
+    const q = Number(m.qty) || 0;
+    const mov = tipo === 'ENTRADA' ? `<span style="color:#047857;font-weight:800;">+${q.toLocaleString('es-MX',{maximumFractionDigits:3})}</span>`
+      : tipo === 'SALIDA' ? `<span style="color:#b91c1c;font-weight:800;">−${q.toLocaleString('es-MX',{maximumFractionDigits:3})}</span>` : esc(String(q));
+    const ajuste = /AJUSTE|CONCILIACION|CARGA_EXCEL|CORRECCION|ANULACION|CANCELACION/.test(String(m.kardexSource || ''));
     return `<tr>
-      <td><small>${esc(m.date || (m.kardexTimestamp ? new Date(m.kardexTimestamp).toLocaleString('es-MX') : ''))}</small></td>
-      <td><strong>${esc(getMovimientoFolio(m) || 'S/R')}</strong>${m.cliente ? `<br><small>${esc(m.cliente)}</small>`:''}</td>
-      <td><span class="badge ${getMovementBadgeClass(tipo)}">${esc(tipo)}</span></td>
+      <td class="kx-date">${fecha}<span class="kx-user" title="${esc(m.user || 'Sistema')}">${esc(m.user || 'Sistema')}</span></td>
+      <td class="kx-folio"><b>${esc(getMovimientoFolio(m) || 'S/R')}</b>${m.cliente ? `<small>${esc(m.cliente)}</small>`:''}</td>
       <td><span class="clave-cell">${esc(m.clave || '')}</span></td>
-      <td>${esc(m.desc || '')}<br><small style="color:#64748b;">${esc(m.note || '')}</small></td>
-      <td style="color:#047857;font-weight:700;">${entrada || '—'}</td><td style="color:#b91c1c;font-weight:700;">${salida || '—'}</td>
-      <td style="font-weight:700;">${Number(m.balanceAfter || 0).toLocaleString('es-MX',{maximumFractionDigits:3})}</td>
-      <td>${status}</td><td>${moneyKardex(m.averageCostAfter)}</td><td>${moneyKardex(m.inventoryValueAfter)}</td>
-      <td><small>${esc(m.user || 'Sistema')}</small></td></tr>`;
+      <td class="kx-mat">${esc(m.desc || '')}${m.note ? `<small title="${esc(m.note)}">${esc(m.note)}</small>` : ''}</td>
+      <td class="kx-num">${mov}<small class="kx-tipo ${tipo === 'ENTRADA' ? 'in' : 'out'}">${ajuste ? 'Ajuste' : (tipo === 'ENTRADA' ? 'Entrada' : 'Salida')}</small></td>
+      <td class="kx-num" style="font-weight:800;">${Number(m.balanceAfter || 0).toLocaleString('es-MX',{maximumFractionDigits:3})}</td>
+      <td class="kx-num">${status}<span class="kx-prom">prom. ${moneyKardex(m.averageCostAfter)}</span></td><td class="kx-num">${moneyKardex(m.inventoryValueAfter)}</td></tr>`;
   }).join('');
   const count = document.getElementById('kardex-count');
   const sinMov = '';

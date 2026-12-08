@@ -33,3 +33,13 @@ VELOCIDAD DE SINCRONIZACIÓN
 - Guardado en la computadora: antes cada guardado borraba y reescribía toda la base (~0.6 s);
   ahora solo escribe los registros que cambiaron (~10-40 ms).
 Versiones: app.js / almacenes.js v20261207-sync-rapido-1, shell v34. Ctrl+F5 en cada PC.
+
+KARDEX COMPACTO (22:56)
+- La tabla cabe en la ventana sin deslizar a los lados (probado en pantallas de 1280 y 1366 px):
+  "Fecha · Usuario" en una columna y "Movimiento" (+3 ENTRADA / −3 SALIDA / AJUSTE) en lugar de las
+  columnas Tipo, Entrada y Salida; costo y promedio juntos; letra y espacios más compactos.
+- Diferencias Inventario/Kardex: ahora es una franja de una línea con "Ver detalle ▾" (se despliega
+  la tabla compacta con los botones) y "Usar Kardex en todos".
+- Materiales encontrados: tarjetas pequeñas (clave, nombre, Inv/Kdx, ↑entradas ↓salidas, movimientos,
+  último). Las que tienen diferencia se marcan en amarillo con ⚠. Toca una para ver solo sus movimientos.
+- Encabezado, totales y filtros más bajos para ver más renglones.
