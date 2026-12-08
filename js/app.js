@@ -34,6 +34,7 @@ function idbGetAll(storeName) {
 }
 
 function idbPutAll(storeName, items) {
+  if (_idbSig.stores) delete _idbSig.stores[storeName];
   return new Promise((resolve, reject) => {
     if (!db) return resolve();
     const tx = db.transaction(storeName, 'readwrite');
@@ -45,7 +46,60 @@ function idbPutAll(storeName, items) {
   });
 }
 
+// ---- Guardado local incremental: solo se escriben los registros que cambiaron ----
+// (antes cada guardado borraba y reescribía TODA la base: ~0.6 s con miles de movimientos)
+let _idbSig = { db: null, stores: {}, meta: {} };
+function _idbSigReset() { _idbSig = { db, stores: {}, meta: {} }; }
+function idbSyncStore(storeName, items) {
+  if (!db) return Promise.resolve();
+  if (_idbSig.db !== db) _idbSigReset();
+  const prev = _idbSig.stores[storeName];
+  const next = new Map();
+  (items || []).forEach(item => { if (item && item.id !== undefined && item.id !== null) next.set(String(item.id), { item, json: JSON.stringify(item) }); });
+  if (!prev) {
+    // Primera vez con esta base: reescritura completa y se toma la huella.
+    return idbClearAndPutAll(storeName, items || []).then(() => {
+      const sig = new Map(); next.forEach((v, k) => sig.set(k, v.json));
+      _idbSig.stores[storeName] = sig;
+    });
+  }
+  const puts = [], dels = [];
+  next.forEach((v, k) => { if (prev.get(k) !== v.json) puts.push(v); });
+  prev.forEach((_, k) => { if (!next.has(k)) dels.push(k); });
+  if (!puts.length && !dels.length) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, 'readwrite');
+    const st = tx.objectStore(storeName);
+    puts.forEach(v => st.put(v.item));
+    // La clave guardada puede ser número o texto: se borran ambas formas.
+    dels.forEach(k => { st.delete(k); if (k !== '' && !isNaN(Number(k))) st.delete(Number(k)); });
+    tx.oncomplete = () => {
+      puts.forEach(v => prev.set(String(v.item.id), v.json));
+      dels.forEach(k => prev.delete(k));
+      resolve();
+    };
+    tx.onerror = (e) => { delete _idbSig.stores[storeName]; reject(e); };
+    tx.onabort = (e) => { delete _idbSig.stores[storeName]; reject(e); };
+  });
+}
+// Al cargar la base, lo leído ES lo guardado: sirve de punto de partida para
+// que el primer guardado tampoco reescriba todo.
+function idbSeedSig(storeName, items) {
+  if (!db) return;
+  if (_idbSig.db !== db) _idbSigReset();
+  const sig = new Map();
+  (items || []).forEach(item => { if (item && item.id !== undefined && item.id !== null) sig.set(String(item.id), JSON.stringify(item)); });
+  _idbSig.stores[storeName] = sig;
+}
+function idbSetMetaIfChanged(key, value) {
+  if (_idbSig.db !== db) _idbSigReset();
+  let json; try { json = JSON.stringify(value); } catch (e) { json = null; }
+  if (json !== null && _idbSig.meta[key] === json) return Promise.resolve();
+  return idbSetMeta(key, value).then(() => { _idbSig.meta[key] = json; });
+}
+
 function idbClearAndPutAll(storeName, items) {
+  if (_idbSig.stores) delete _idbSig.stores[storeName];
   return new Promise((resolve, reject) => {
     if (!db) return resolve();
     const tx = db.transaction(storeName, 'readwrite');
@@ -59,6 +113,7 @@ function idbClearAndPutAll(storeName, items) {
 }
 
 function idbSetMeta(key, value) {
+  try { if (_idbSig && _idbSig.meta) delete _idbSig.meta[key]; } catch (e) {}
   return new Promise((resolve) => {
     if (!db) return resolve();
     const tx = db.transaction('meta', 'readwrite');
@@ -599,6 +654,53 @@ function getFirebaseRoomPath() {
   return 'compraPro/rooms/' + clean;
 }
 
+// Comparación sin importar el orden de las propiedades ni los valores que
+// Firebase no guarda (null, listas u objetos vacíos).
+function fbStable(v) {
+  if (v === null || v === undefined) return '';
+  if (Array.isArray(v)) {
+    const parts = v.map(fbStable);
+    return parts.every(x => x === '') ? '' : '[' + parts.join(',') + ']';
+  }
+  if (typeof v === 'object') {
+    const keys = Object.keys(v).sort();
+    const parts = [];
+    keys.forEach(k => { const x = fbStable(v[k]); if (x !== '') parts.push(JSON.stringify(k) + ':' + x); });
+    return parts.length ? '{' + parts.join(',') + '}' : '';
+  }
+  return JSON.stringify(v);
+}
+
+// Arma las rutas que cambiaron respecto a lo que ya tiene Firebase.
+// Devuelve {} si no hay nada que enviar.
+function buildFirebaseDelta(remote, clean) {
+  const up = {};
+  const rd = remote.data || {};
+  const ld = clean.data || {};
+  Object.keys(ld).forEach(k => {
+    const lv = ld[k];
+    let rv = rd[k];
+    if (Array.isArray(lv)) {
+      // Lista con huecos o más larga en Firebase: se reemplaza completa.
+      if (!Array.isArray(rv) || rv.length > lv.length) {
+        if (fbStable(lv) !== fbStable(rv)) up['data/' + k] = lv;
+        return;
+      }
+      const part = {};
+      let changed = 0;
+      for (let i = 0; i < lv.length; i++) {
+        if (i >= rv.length || fbStable(lv[i]) !== fbStable(rv[i])) { part['data/' + k + '/' + i] = lv[i]; changed++; }
+      }
+      if (changed > Math.max(50, lv.length / 2)) up['data/' + k] = lv;
+      else Object.assign(up, part);
+    } else if (fbStable(lv) !== fbStable(rv)) {
+      up['data/' + k] = (lv === undefined) ? null : lv;
+    }
+  });
+  if (fbStable(clean.folioState) !== fbStable(remote.folioState)) up.folioState = clean.folioState;
+  return up;
+}
+
 function buildFirebasePayload() {
   const folioNumber = getFolioNumber(currentFolio);
   return {
@@ -1099,12 +1201,27 @@ async function broadcastFullSyncInner(fromFirebaseListener = false, localAlready
     // Quita valores undefined/NaN (Firebase rechaza undefined y la sincronización fallaba).
     const json = JSON.stringify(payload);
     const cleanPayload = JSON.parse(json);
-    const setPromise = firebaseRoomRef.set(cleanPayload);
-    setPromise.catch(() => {});
-    const setRes = await fbWithTimeout(setPromise, 12000);
+    // Envío por diferencias: solo los registros que cambiaron (antes se subía
+    // la base completa, varios MB, en cada venta o movimiento).
+    let delta = null;
+    try { delta = (remote && remote.data) ? buildFirebaseDelta(remote, cleanPayload) : null; } catch (e) { delta = null; }
+    let sentJson = json;
+    let setPromise;
+    if (delta && !Object.keys(delta).length) {
+      setPromise = null; // nada nuevo que enviar
+      sentJson = '';
+    } else if (delta) {
+      delta.meta = cleanPayload.meta;
+      sentJson = JSON.stringify(delta);
+      setPromise = firebaseRoomRef.update(delta);
+    } else {
+      setPromise = firebaseRoomRef.set(cleanPayload);
+    }
+    if (setPromise) setPromise.catch(() => {});
+    const setRes = setPromise ? await fbWithTimeout(setPromise, 12000) : null;
 
-    firebaseLastRemoteWrite = payload.meta.writtenAt;
-    const kb = Math.round(json.length / 1024);
+    if (setPromise) firebaseLastRemoteWrite = payload.meta.writtenAt;
+    const kb = Math.round(sentJson.length / 1024);
     const ms = Date.now() - tStart;
     window.__syncStats = { kb, ms, at: new Date().toISOString() };
     console.info('[Firebase] sincronización: ' + kb + ' KB en ' + ms + ' ms');
@@ -1116,6 +1233,7 @@ async function broadcastFullSyncInner(fromFirebaseListener = false, localAlready
       return;
     }
     if (_bfsRetryTimer) { clearTimeout(_bfsRetryTimer); _bfsRetryTimer = null; }
+    if (!setPromise) console.info('[Firebase] sin cambios que enviar');
     updateCloudBadge('online', 'En Línea: ' + cloudRoomId + ' · Firebase');
     const badgeEl = document.getElementById('cloud-status-badge');
     if (badgeEl) badgeEl.title = 'Firebase conectado · última sincronización: ' + kb + ' KB en ' + ms + ' ms';
@@ -1136,19 +1254,19 @@ async function broadcastFullSyncInner(fromFirebaseListener = false, localAlready
 async function saveLocalData() {
   if (window.__almSwapping) return; // ver broadcastFullSync: evita guardar datos de un almacén en la base del otro
   await Promise.all([
-    idbClearAndPutAll('products', products),
-    idbClearAndPutAll('ventas', ventas),
-    idbClearAndPutAll('movimientos', movimientos),
-    idbClearAndPutAll('users', users),
-    idbSetMeta('valesManuales', valesManuales),
-    idbSetMeta('valesInventario', valesInventario),
+    idbSyncStore('products', products),
+    idbSyncStore('ventas', ventas),
+    idbSyncStore('movimientos', movimientos),
+    idbSyncStore('users', users),
+    idbSetMetaIfChanged('valesManuales', valesManuales),
+    idbSetMetaIfChanged('valesInventario', valesInventario),
     idbSetMeta('folio', currentFolio),
     idbSetMeta('cloud_room', cloudRoomId),
-    idbSetMeta('deletedProducts', deletedProducts),
-    idbSetMeta('deletedVentas', deletedVentas),
-    idbSetMeta('deletedValesManuales', deletedValesManuales),
-    idbSetMeta('deletedMovimientos', deletedMovimientos),
-    idbSetMeta('deletedUsers', deletedUsers)
+    idbSetMetaIfChanged('deletedProducts', deletedProducts),
+    idbSetMetaIfChanged('deletedVentas', deletedVentas),
+    idbSetMetaIfChanged('deletedValesManuales', deletedValesManuales),
+    idbSetMetaIfChanged('deletedMovimientos', deletedMovimientos),
+    idbSetMetaIfChanged('deletedUsers', deletedUsers)
   ]);
   localStorage.setItem(STORAGE_PREFIX + 'folio_updated_at', String(currentFolioUpdatedAt || 0));
 }
@@ -1560,6 +1678,7 @@ async function init() {
   const idbVentas = await idbGetAll('ventas');
   const idbMovs = await idbGetAll('movimientos');
   const idbUsers = await idbGetAll('users');
+  try { idbSeedSig('products', idbProds); idbSeedSig('ventas', idbVentas); idbSeedSig('movimientos', idbMovs); idbSeedSig('users', idbUsers); } catch (e) {}
   const savedValesManuales = await idbGetMeta('valesManuales', []);
   const savedValesInventario = await idbGetMeta('valesInventario', []);
 
@@ -3801,6 +3920,79 @@ function kardexHaystack(m) {
   return text;
 }
 
+// ---- Búsqueda tolerante a errores de escritura (ej. "venodisis" → VENOCLISIS) ----
+function _lev(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = new Array(b.length + 1);
+  for (let j = 0; j <= b.length; j++) prev[j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i]; let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (cur[j] < best) best = cur[j];
+    }
+    if (best > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+function fuzzyWordIn(word, text) {
+  if (text.includes(word)) return true;
+  if (word.length < 4) return false;
+  const max = word.length >= 8 ? 2 : 1;
+  return text.split(/[^a-z0-9ñ]+/).some(t => t.length >= 3 && (_lev(word, t, max) <= max || (t.length > word.length && _lev(word, t.slice(0, word.length), max) <= max)));
+}
+function kardexMatchProducts(q) {
+  const words = q.split(/\s+/).filter(Boolean);
+  if (!words.length) return { list: [], fuzzy: false };
+  const txt = p => normalizeSearchText([p.clave, p.descripcion, p.partida, p.contrato].join(' '));
+  let list = products.filter(p => p && words.every(w => txt(p).includes(w)));
+  if (list.length) return { list, fuzzy: false };
+  list = products.filter(p => p && words.every(w => fuzzyWordIn(w, txt(p))));
+  return { list, fuzzy: list.length > 0 };
+}
+
+function renderKardexMateriales(q, match, filtered, states) {
+  let box = document.getElementById('kardex-materiales');
+  if (!box) {
+    const tb = document.getElementById('kardex-tbody');
+    const wrap = tb ? tb.closest('.table-wrap') : null;
+    if (!wrap) return;
+    box = document.createElement('div'); box.id = 'kardex-materiales';
+    wrap.parentNode.insertBefore(box, wrap);
+  }
+  if (!q) { box.innerHTML = ''; box.style.display = 'none'; return; }
+  const stats = new Map();
+  filtered.forEach(m => {
+    const k = String(m.productId); const st = stats.get(k) || { e: 0, s: 0, n: 0, last: 0 };
+    const t = getMovementTypeLabel(m.type);
+    if (t === 'ENTRADA') st.e += Number(m.qty) || 0; else if (t === 'SALIDA') st.s += Number(m.qty) || 0;
+    st.n++; st.last = Math.max(st.last, Number(m.kardexTimestamp || m.timestamp) || 0);
+    stats.set(k, st);
+  });
+  const fmt = v => Number(v || 0).toLocaleString('es-MX', { maximumFractionDigits: 3 });
+  const list = match.list.slice(0, 60);
+  box.style.display = 'block';
+  box.innerHTML = `<div class="net-box" style="margin:0 0 12px;padding:12px 14px;">
+    <div class="net-box-title" style="font-size:.95rem;"><i class="fas fa-boxes-stacked" style="color:#059669;"></i> Materiales encontrados: ${match.list.length}${match.fuzzy ? ' <small style="color:#b45309;font-weight:700;">(no hubo coincidencia exacta; se muestran nombres parecidos)</small>' : ''}</div>
+    ${match.list.length ? `<div class="table-wrap" style="max-height:300px;overflow:auto;margin-top:8px;"><table><thead><tr><th>Clave</th><th>Material</th><th>Inventario</th><th>Kardex</th><th>Entradas</th><th>Salidas</th><th>Movs.</th><th>Último movimiento</th><th></th></tr></thead><tbody>
+    ${list.map(p => { const st = stats.get(String(p.id)) || { e: 0, s: 0, n: 0, last: 0 }; const k = states.get(String(p.id)); return `<tr>
+      <td><span class="clave-cell">${esc(p.clave || '')}</span></td><td>${esc(p.descripcion || '')}</td>
+      <td style="font-weight:700;">${fmt(p.cantidad)}</td><td>${k ? fmt(k.quantity) : '—'}</td>
+      <td style="color:#047857;">${st.e ? fmt(st.e) : '—'}</td><td style="color:#b91c1c;">${st.s ? fmt(st.s) : '—'}</td><td>${st.n || '<small style="color:#94a3b8;">Sin movimientos</small>'}</td>
+      <td><small>${st.last ? new Date(st.last).toLocaleString('es-MX') : '—'}</small></td>
+      <td><button class="btn btn-outline btn-sm" onclick="kardexVerMaterial('${esc(String(p.id))}')">Ver solo este</button></td></tr>`; }).join('')}
+    </tbody></table></div>${match.list.length > 60 ? `<small style="color:#64748b;">Se muestran 60 de ${match.list.length}; escribe más palabras para acotar.</small>` : ''}` : '<div style="color:#64748b;margin-top:6px;">Ningún material coincide. Revisa cómo está escrito.</div>'}
+  </div>`;
+}
+function kardexVerMaterial(id) {
+  const p = products.find(x => String(x.id) === String(id));
+  const el = document.getElementById('kardex-search');
+  if (!p || !el) return;
+  el.value = (p.clave && p.clave !== 'N/A') ? p.clave : p.descripcion;
+  renderKardex();
+}
+
 let _kardexSearchTimer = null;
 function renderKardexDebounced() {
   clearTimeout(_kardexSearchTimer);
@@ -3829,10 +4021,14 @@ function renderKardex() {
   renderStockConciliation();
   const { states, running } = computeAllKardexStates(true);
   const allRows = getKardexRows(running);
+  const match = q ? kardexMatchProducts(q) : { list: [], fuzzy: false };
+  const matchedIds = new Set(match.list.map(p => String(p.id)));
+  const words = q ? q.split(/\s+/).filter(Boolean) : [];
   let filtered = allRows.filter(m => {
     const haystack = kardexHaystack(m);
     const day = kardexRowDay(m);
-    const matchText = !q || q.split(/\s+/).every(w => haystack.includes(w));
+    // Coincide por texto exacto (folio, nota, usuario…) o porque es de un material encontrado.
+    const matchText = !q || words.every(w => haystack.includes(w)) || matchedIds.has(String(m.productId));
     const isAdjust = /AJUSTE|CONCILIACION/.test(String(m.kardexSource || ''));
     const matchType = !type || (type === 'AJUSTE' ? isAdjust : getMovementTypeLabel(m.type) === type);
     return matchText && (!from || day >= from) && (!to || day <= to) && matchType;
@@ -3870,12 +4066,8 @@ function renderKardex() {
       <td><small>${esc(m.user || 'Sistema')}</small></td></tr>`;
   }).join('');
   const count = document.getElementById('kardex-count');
-  let sinMov = '';
-  if (q) {
-    const conMov = new Set(filtered.map(m => String(m.productId)));
-    const otros = products.filter(p => p && !conMov.has(String(p.id)) && q.split(/\s+/).every(w => normalizeSearchText([p.clave, p.descripcion, p.partida].join(' ')).includes(w)));
-    if (otros.length) sinMov = ` · ${otros.length} material(es) con ese nombre sin movimientos en este periodo: ${otros.slice(0,6).map(p => (p.descripcion || p.clave) + ' (existencia ' + (Number(p.cantidad)||0) + ')').join('; ')}${otros.length > 6 ? '…' : ''}.`;
-  }
+  const sinMov = '';
+  renderKardexMateriales(q, match, filtered, states);
   if (count) count.textContent = `Mostrando ${Math.min(filtered.length,500)} de ${filtered.length} movimientos con costo y saldo. Los movimientos previos a la activación se conservan en el historial general, pero no se recalculan como Kardex valorizado. La existencia de cada renglón se recalcula con todos los movimientos sincronizados.${sinMov}`;
   const tools = document.getElementById('kardex-admin-tools');
   if (tools) {

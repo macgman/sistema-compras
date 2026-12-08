@@ -19,3 +19,17 @@ FOLIOS
 - Revisados: reserva atómica en el contador compartido, cambio manual con revisión, respaldo local si
   Firebase no responde en 5 s. Sin cambios necesarios.
 Versiones: app.js v20261207-kardex-rapido-1 · almacenes.js (candado) · shell v33. Ctrl+F5 en cada PC.
+
+SEGUNDA REVISIÓN (22:40)
+BUSCADOR DEL KARDEX
+- Nuevo recuadro "Materiales encontrados" arriba de la tabla: TODOS los materiales que coinciden,
+  aunque no tengan movimientos ("Sin movimientos"), con inventario, Kardex, entradas, salidas, número
+  de movimientos y último movimiento. Botón "Ver solo este" para filtrar ese material.
+- Tolera errores de escritura: si no hay coincidencia exacta busca nombres parecidos
+  ("venodisis" → VENOCLISIS, "electrod adult" → ELECTRODO ADULTO).
+VELOCIDAD DE SINCRONIZACIÓN
+- Firebase: antes cada venta/movimiento subía la base COMPLETA (varios MB). Ahora solo sube lo que
+  cambió (una venta ≈ 1 KB) y si no hay cambios no sube nada. El resultado en la nube es idéntico.
+- Guardado en la computadora: antes cada guardado borraba y reescribía toda la base (~0.6 s);
+  ahora solo escribe los registros que cambiaron (~10-40 ms).
+Versiones: app.js / almacenes.js v20261207-sync-rapido-1, shell v34. Ctrl+F5 en cada PC.

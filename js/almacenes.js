@@ -1124,6 +1124,7 @@ function refreshCrossStoreHistoryView() {
       idbGetMeta('deletedValesManuales', []),
       idbGetMeta('deletedMovimientos', [])
     ]);
+    try { if (typeof idbSeedSig === 'function') { idbSeedSig('products', loaded[0]); idbSeedSig('ventas', loaded[1]); idbSeedSig('movimientos', loaded[2]); } } catch (e) {}
     products = loaded[0] || [];
     ventas = loaded[1] || [];
     movimientos = loaded[2] || [];
