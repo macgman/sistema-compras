@@ -1,0 +1,21 @@
+CAMBIOS 07-dic-2026 (noche) · Buscador de Kardex y revisión de sincronización
+KARDEX
+- El buscador volvía lento el Kardex (en cada letra recalculaba todo dos veces); en celular o PC lenta
+  parecía que no mostraba nada. Ahora el cálculo se guarda en memoria, la búsqueda espera a que
+  termines de escribir y el texto de búsqueda queda preparado: ~40 ms por búsqueda en PC.
+- La búsqueda también encuentra por la descripción y clave ACTUALES del material (si se renombró).
+- Si buscas un nombre y hay materiales iguales sin movimientos en el periodo, abajo se listan con su
+  existencia (ej. "VENOCLISIS NORMOGOTERO (existencia 500)").
+- Conciliación: un material con Kardex NEGATIVO ya no se puede "Usar Kardex" (dejaría el inventario en
+  negativo); se marca "Kardex negativo: revisa salidas" y se resuelve con "Conservar inventario" o un ajuste.
+SINCRONIZACIÓN Y ALMACENES
+- Candado al cambiar entre Almacén principal y Almacén nuevo: mientras se cambia no se guarda ni se
+  envía nada a la nube. Antes, un envío automático en ese instante podía copiar los datos de un
+  almacén en el otro.
+- Si Firebase devuelve una lista como objeto (pasa cuando tiene huecos), ahora sí se combina; antes esa
+  parte se ignoraba y se perdían cambios de otras computadoras.
+- El re-envío automático de cambios pendientes ya no puede quedarse repitiendo por ese mismo formato.
+FOLIOS
+- Revisados: reserva atómica en el contador compartido, cambio manual con revisión, respaldo local si
+  Firebase no responde en 5 s. Sin cambios necesarios.
+Versiones: app.js v20261207-kardex-rapido-1 · almacenes.js (candado) · shell v33. Ctrl+F5 en cada PC.

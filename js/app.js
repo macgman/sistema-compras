@@ -697,6 +697,12 @@ function mergeFirebaseState(remote) {
   if (!remote || !remote.data) return;
 
   const d = remote.data;
+  // Firebase devuelve una lista como objeto {0:…,2:…} si tiene huecos; sin
+  // esto esa colección no se combinaba y se perdían cambios de otras PCs.
+  ['products','ventas','movimientos','valesManuales','valesInventario','users',
+   'deletedProducts','deletedVentas','deletedValesManuales','deletedMovimientos','deletedUsers'].forEach(k => {
+    if (d[k] && typeof d[k] === 'object' && !Array.isArray(d[k])) d[k] = Object.values(d[k]).filter(Boolean);
+  });
 
   // Se usa el mismo motor de combinación que ya protege las modificaciones
   // locales y los borrados mediante updatedAt/tombstones.
@@ -1010,6 +1016,8 @@ let _bfsRetryTimer = null;
 let _bfsNeedsLocalSave = false;
 
 function broadcastFullSync(fromFirebaseListener = false, localAlreadySaved = false) {
+  // Durante el cambio de almacén la memoria y la ruta no coinciden: se reintenta después.
+  if (window.__almSwapping) { scheduleSyncRetry(2500); return Promise.resolve(); }
   if (_bfsPromise) {
     // Se anota que hay cambios nuevos; la siguiente ronda los guarda en el
     // dispositivo ANTES de resolver esta promesa (nadie recibe "listo" sin guardar).
@@ -1126,6 +1134,7 @@ async function broadcastFullSyncInner(fromFirebaseListener = false, localAlready
 }
 
 async function saveLocalData() {
+  if (window.__almSwapping) return; // ver broadcastFullSync: evita guardar datos de un almacén en la base del otro
   await Promise.all([
     idbClearAndPutAll('products', products),
     idbClearAndPutAll('ventas', ventas),
@@ -3542,7 +3551,28 @@ function calculateKardexProductState(productId) {
 
 // Una sola pasada para TODOS los materiales (antes se recorrían todos los
 // movimientos una vez por material, dos veces por cada pintado del Kardex).
+let _kardexCache = { key: '', states: null, running: null };
+function kardexCacheKey() {
+  // Huella barata de los datos: cambia si se agrega, edita, borra o sincroniza un movimiento o material.
+  let n = 0, upd = 0, qty = 0;
+  const mv = Array.isArray(movimientos) ? movimientos : [];
+  for (let i = 0; i < mv.length; i++) {
+    const m = mv[i];
+    if (!m || m.kardexVersion !== 1) continue;
+    n++; upd = (upd + (Number(m.updatedAt) || 0) % 1000003 + (Number(m.kardexTimestamp) || 0) % 999983) % 2147483647;
+    qty += (Number(m.qty) || 0) * (getMovementTypeLabel(m.type) === 'SALIDA' ? -1 : 1);
+  }
+  let op = 0, ids = 0;
+  products.forEach(p => { if (!p) return; op += Number(p.kardexOpeningQty) || 0; ids = (ids + String(p.id).length * 31 + (Number(p.id) || 0)) % 2147483647; });
+  return [mv.length, n, upd, qty, products.length, op, ids].join('|');
+}
+
+// Una sola pasada para TODOS los materiales, guardada en memoria mientras los
+// datos no cambien (antes se recalculaba todo en cada letra del buscador).
 function computeAllKardexStates(withRunning) {
+  products.forEach(p => { if (p) ensureKardexBaseline(p); });
+  const key = kardexCacheKey();
+  if (_kardexCache.key === key && _kardexCache.states) return { states: _kardexCache.states, running: _kardexCache.running };
   const byProduct = new Map();
   (Array.isArray(movimientos) ? movimientos : []).forEach(m => {
     if (!m || m.kardexVersion !== 1) return;
@@ -3551,13 +3581,13 @@ function computeAllKardexStates(withRunning) {
     byProduct.get(k).push(m);
   });
   const states = new Map();
-  const running = withRunning ? new Map() : null;
+  const running = new Map();
   products.forEach(p => {
     if (!p) return;
-    ensureKardexBaseline(p);
     const ledger = (byProduct.get(String(p.id)) || []).sort((a,b) => kardexMovTime(a) - kardexMovTime(b));
     states.set(String(p.id), kardexWalk(p, ledger, running));
   });
+  _kardexCache = { key, states, running };
   return { states, running };
 }
 
@@ -3586,6 +3616,12 @@ function reconcileStockWithKardex() {
       if (!p.stockKardex) p.stockKardex = true;
       return;
     }
+    if (kdx < 0) {
+      // Kardex negativo = faltan entradas o sobran salidas registradas. No se
+      // copia al inventario: lo decide el administrador (ajuste o revisión).
+      pending.push({ id: p.id, clave: p.clave, descripcion: p.descripcion, unidad: p.unidad, inventario: inv, kardex: kdx, diferencia: kdx - inv, negativo: true });
+      return;
+    }
     if (p.stockKardex) {
       corrected.push({ id: p.id, clave: p.clave, descripcion: p.descripcion, antes: inv, ahora: kdx });
       p.cantidad = kdx;
@@ -3601,7 +3637,8 @@ function reconcileStockWithKardex() {
 // Igualar el inventario al Kardex (el Kardex es correcto).
 async function conciliarUsarKardex(id) {
   if (!requirePermission('kardex.adjust', 'Solo quien tiene permiso de Ajustes de Kardex puede conciliar.')) return;
-  const ids = id === '*' ? lastStockDifferences.map(d => String(d.id)) : [String(id)];
+  const ids = id === '*' ? lastStockDifferences.filter(d => !d.negativo).map(d => String(d.id)) : [String(id)];
+  if (!ids.length) { showToast('No hay diferencias que se puedan igualar al Kardex (las de Kardex negativo requieren ajuste).', 'warning'); return; }
   if (id === '*' && !confirm('¿Igualar la existencia del inventario al Kardex en ' + ids.length + ' material(es)?')) return;
   const { states } = computeAllKardexStates(false);
   const now = Date.now();
@@ -3610,6 +3647,7 @@ async function conciliarUsarKardex(id) {
     const p = products.find(x => String(x.id) === pid);
     const st = states.get(pid);
     if (!p || !st) return;
+    if (st.quantity < 0) { showToast((p.clave || '') + ': el Kardex está en negativo; registra un ajuste o usa "Conservar inventario".', 'warning'); return; }
     p.cantidad = Math.round(st.quantity * 1000) / 1000;
     p.stockKardex = true;
     p.updatedAt = now;
@@ -3654,8 +3692,12 @@ function renderStockConciliation() {
     section.insertBefore(box, summary || section.firstChild);
   }
   const list = lastStockDifferences;
-  if (!list.length) { box.innerHTML = ''; box.style.display = 'none'; return; }
   const canFix = userHasPermission('kardex.adjust');
+  // Solo se vuelve a dibujar si la lista cambió (no en cada letra del buscador).
+  const sig = canFix + '|' + list.map(d => d.id + ':' + d.inventario + ':' + d.kardex).join(',');
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  if (!list.length) { box.innerHTML = ''; box.style.display = 'none'; return; }
   const fmt = v => Number(v).toLocaleString('es-MX', {maximumFractionDigits:3});
   box.style.display = 'block';
   box.innerHTML = `<div class="net-box" style="margin-bottom:14px;border-left:4px solid #d97706;">
@@ -3663,7 +3705,7 @@ function renderStockConciliation() {
     <div class="net-box-sub">Compara con el conteo físico. <b>Usar Kardex</b> iguala el inventario al Kardex. <b>Conservar inventario</b> registra un ajuste en el Kardex por la diferencia. Después de conciliar, el material se mantiene sincronizado solo.</div>
     ${canFix ? `<div style="margin:8px 0;"><button class="btn btn-primary btn-sm" onclick="conciliarUsarKardex('*')"><i class="fas fa-check-double"></i> Usar Kardex en todos</button></div>` : '<div class="net-box-sub" style="color:#b45309;">Pide a un administrador que concilie estas diferencias.</div>'}
     <div class="table-wrap" style="max-height:320px;overflow:auto;"><table><thead><tr><th>Clave</th><th>Material</th><th>Inventario</th><th>Kardex</th><th>Diferencia</th>${canFix ? '<th>Acción</th>' : ''}</tr></thead><tbody>
-    ${list.map(d => `<tr><td><span class="clave-cell">${esc(d.clave || '')}</span></td><td>${esc(d.descripcion || '')}</td><td>${fmt(d.inventario)}</td><td><b>${fmt(d.kardex)}</b></td><td style="font-weight:700;color:${d.diferencia > 0 ? '#047857' : '#b91c1c'};">${d.diferencia > 0 ? '+' : ''}${fmt(d.diferencia)}</td>${canFix ? `<td style="white-space:nowrap;"><button class="btn btn-primary btn-sm" onclick="conciliarUsarKardex('${esc(String(d.id))}')">Usar Kardex</button> <button class="btn btn-outline btn-sm" onclick="conciliarUsarInventario('${esc(String(d.id))}')">Conservar inventario</button></td>` : ''}</tr>`).join('')}
+    ${list.map(d => `<tr><td><span class="clave-cell">${esc(d.clave || '')}</span></td><td>${esc(d.descripcion || '')}</td><td>${fmt(d.inventario)}</td><td><b>${fmt(d.kardex)}</b></td><td style="font-weight:700;color:${d.diferencia > 0 ? '#047857' : '#b91c1c'};">${d.diferencia > 0 ? '+' : ''}${fmt(d.diferencia)}</td>${canFix ? `<td style="white-space:nowrap;">${d.negativo ? '<small style="color:#b91c1c;font-weight:700;">Kardex negativo: revisa salidas</small><br>' : `<button class="btn btn-primary btn-sm" onclick="conciliarUsarKardex('${esc(String(d.id))}')">Usar Kardex</button> `}<button class="btn btn-outline btn-sm" onclick="conciliarUsarInventario('${esc(String(d.id))}')">Conservar inventario</button></td>` : ''}</tr>`).join('')}
     </tbody></table></div></div>`;
 }
 
@@ -3701,7 +3743,8 @@ function localHasUnsyncedChanges(remoteData) {
   const check = (localArr, remoteArr) => {
     if (!Array.isArray(localArr) || !localArr.length) return false;
     const remoteMap = new Map();
-    (Array.isArray(remoteArr) ? remoteArr : []).forEach(r => { if (r && r.id !== undefined && r.id !== null) remoteMap.set(String(r.id), Number(r.updatedAt) || 0); });
+    // Firebase puede devolver una lista como objeto {0:…,1:…}; se trata igual.
+    (Array.isArray(remoteArr) ? remoteArr : (remoteArr && typeof remoteArr === 'object' ? Object.values(remoteArr) : [])).forEach(r => { if (r && r.id !== undefined && r.id !== null) remoteMap.set(String(r.id), Number(r.updatedAt) || 0); });
     return localArr.some(l => {
       if (!l || l.id === undefined || l.id === null) return false;
       const k = String(l.id);
@@ -3734,13 +3777,34 @@ function moneyKardex(value) {
 
 function getKardexRows(running) {
   const run = running || computeAllKardexStates(true).running;
-  return movimientos.filter(m => m.kardexVersion === 1).map(m => {
-    const p = products.find(x => String(x.id) === String(m.productId));
+  const byId = new Map(products.map(p => [String(p.id), p]));
+  return movimientos.filter(m => m && m.kardexVersion === 1).map(m => {
+    const p = byId.get(String(m.productId));
     const r = run.get(String(m.id));
     // Saldo y costo recalculados con TODOS los movimientos ya sincronizados;
     // el valor guardado al momento del movimiento solo veía los de esa PC.
-    return r ? {...m, ...r, _product:p || null} : {...m, _product:p || null};
+    // Clave y descripción vigentes del material para que el buscador los encuentre.
+    const extra = { _product: p || null, clave: m.clave || (p && p.clave) || '', desc: m.desc || (p && p.descripcion) || '' };
+    return r ? {...m, ...r, ...extra} : {...m, ...extra};
   });
+}
+
+// Texto de búsqueda normalizado por movimiento, guardado mientras no cambie.
+const _kardexHay = new Map();
+function kardexHaystack(m) {
+  const sig = String(m.id) + '|' + (m.updatedAt || '') + '|' + (m._product ? (m._product.descripcion || '') + (m._product.clave || '') : '');
+  const hit = _kardexHay.get(String(m.id));
+  if (hit && hit.sig === sig) return hit.text;
+  const text = normalizeSearchText([m.folio,getMovimientoFolio(m),m.clave,m.desc,m._product && m._product.descripcion,m._product && m._product.clave,m.cliente,m.note,m.user,m.kardexSource].join(' '));
+  if (_kardexHay.size > 200000) _kardexHay.clear();
+  _kardexHay.set(String(m.id), { sig, text });
+  return text;
+}
+
+let _kardexSearchTimer = null;
+function renderKardexDebounced() {
+  clearTimeout(_kardexSearchTimer);
+  _kardexSearchTimer = setTimeout(renderKardex, 220);
 }
 
 function kardexRowDay(m) {
@@ -3766,7 +3830,7 @@ function renderKardex() {
   const { states, running } = computeAllKardexStates(true);
   const allRows = getKardexRows(running);
   let filtered = allRows.filter(m => {
-    const haystack = normalizeSearchText([m.folio,m.clave,m.desc,m.cliente,m.note,m.user,m.kardexSource].join(' '));
+    const haystack = kardexHaystack(m);
     const day = kardexRowDay(m);
     const matchText = !q || q.split(/\s+/).every(w => haystack.includes(w));
     const isAdjust = /AJUSTE|CONCILIACION/.test(String(m.kardexSource || ''));
@@ -3806,7 +3870,13 @@ function renderKardex() {
       <td><small>${esc(m.user || 'Sistema')}</small></td></tr>`;
   }).join('');
   const count = document.getElementById('kardex-count');
-  if (count) count.textContent = `Mostrando ${Math.min(filtered.length,500)} de ${filtered.length} movimientos con costo y saldo. Los movimientos previos a la activación se conservan en el historial general, pero no se recalculan como Kardex valorizado. La existencia de cada renglón se recalcula con todos los movimientos sincronizados.`;
+  let sinMov = '';
+  if (q) {
+    const conMov = new Set(filtered.map(m => String(m.productId)));
+    const otros = products.filter(p => p && !conMov.has(String(p.id)) && q.split(/\s+/).every(w => normalizeSearchText([p.clave, p.descripcion, p.partida].join(' ')).includes(w)));
+    if (otros.length) sinMov = ` · ${otros.length} material(es) con ese nombre sin movimientos en este periodo: ${otros.slice(0,6).map(p => (p.descripcion || p.clave) + ' (existencia ' + (Number(p.cantidad)||0) + ')').join('; ')}${otros.length > 6 ? '…' : ''}.`;
+  }
+  if (count) count.textContent = `Mostrando ${Math.min(filtered.length,500)} de ${filtered.length} movimientos con costo y saldo. Los movimientos previos a la activación se conservan en el historial general, pero no se recalculan como Kardex valorizado. La existencia de cada renglón se recalcula con todos los movimientos sincronizados.${sinMov}`;
   const tools = document.getElementById('kardex-admin-tools');
   if (tools) {
     tools.style.display = userHasPermission('kardex.adjust') || userHasPermission('reports.export') ? 'flex' : 'none';

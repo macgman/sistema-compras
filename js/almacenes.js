@@ -1172,13 +1172,21 @@ function refreshCrossStoreHistoryView() {
       try { if (firebaseRoomRef) firebaseRoomRef.off(); } catch (e) {}
       firebaseRoomRef = null; firebaseListeningPath = '';
       if (typeof window.wrExtDetach === 'function') window.wrExtDetach();
+      // Candado: mientras la memoria todavía tiene los datos del almacén anterior
+      // y la ruta ya apunta al nuevo, no se guarda ni se publica nada (evita
+      // copiar los datos de un almacén en el otro).
+      window.__almSwapping = true;
       active = id;
       var u = sessUser() || currentUser;
       if (userAlm(u) === ALL) { try { sessionStorage.setItem(STORAGE_PREFIX + 'alm_activo', id); } catch (e) {} }
       try { if (db) db.close(); } catch (e) {}
       db = null;
-      await window.openDatabase();
-      await reloadDataset();
+      try {
+        await window.openDatabase();
+        await reloadDataset();
+      } finally {
+        window.__almSwapping = false;
+      }
       if (opts.connect !== false && cloudRoomId) { try { await firebaseConnectRoom(); } catch (e) {} }
       if (typeof window.wrExtAttach === 'function') window.wrExtAttach();
       paintUI();

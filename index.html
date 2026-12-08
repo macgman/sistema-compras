@@ -515,7 +515,7 @@
       </div>
       <div id="kardex-summary" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:14px;"></div>
       <div class="toolbar" style="flex-wrap:wrap;gap:8px;">
-        <div class="search-box" style="min-width:220px;flex:2;"><i class="fas fa-search"></i><input type="text" id="kardex-search" placeholder="Buscar folio, factura, clave o material..." oninput="renderKardex()"></div>
+        <div class="search-box" style="min-width:220px;flex:2;"><i class="fas fa-search"></i><input type="text" id="kardex-search" placeholder="Buscar folio, factura, clave o material..." oninput="renderKardexDebounced()"></div>
         <input type="date" id="kardex-from" title="Desde" onchange="renderKardex()" style="min-width:135px;">
         <input type="date" id="kardex-to" title="Hasta" onchange="renderKardex()" style="min-width:135px;">
         <select id="kardex-type" onchange="renderKardex()"><option value="">Todos los movimientos</option><option value="ENTRADA">Entradas</option><option value="SALIDA">Salidas</option><option value="AJUSTE">Ajustes</option></select>
@@ -982,8 +982,8 @@
 
 <div id="toast"></div>
 
-<script src="js/app.js?v=20261207-sala-1"></script>
-<script src="js/almacenes.js?v=20261207-licencias-1"></script>
+<script src="js/app.js?v=20261207-kardex-rapido-1"></script>
+<script src="js/almacenes.js?v=20261207-candado-1"></script>
 
 <script id="pro-ui-js" src="js/pro-ui.js?v=20261112-historial-mes-master-switch-1"></script>
 <script src="js/capa-web.js?v=20261203-v31-1"></script>
