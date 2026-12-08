@@ -94,7 +94,8 @@
       '<p style="text-align:center">Escribe la clave de activación que te entregó tu proveedor.</p>' +
       (mensaje ? '<p class="err" style="text-align:center">' + esc(mensaje) + '</p>' : '') +
       '<label>Clave de activación</label><input id="lic-k" class="key" placeholder="CMPXX-XXXXX-XXXXX-XXX" autocomplete="off" autocapitalize="characters">' +
-      '<label>Nombre de este equipo</label><input id="lic-eq" value="' + esc(nombreEquipo()) + '" maxlength="60">' +
+      '<label>Nombre de este equipo (para reconocerlo)</label><input id="lic-eq" value="' + esc(localStorage.getItem(PFX + 'equipo_nombre') || '') + '" maxlength="60" placeholder="Ej. PC Almacén, PC Jefatura, Caja 1">' +
+      '<div style="font-size:.75rem;color:#64748b;margin-top:4px">Código de este equipo: <b style="font-family:ui-monospace,Consolas,monospace">' + esc(deviceId().slice(0, 8)) + '</b></div>' +
       '<div id="lic-adm" hidden><p style="margin-top:14px"><b>Primer equipo de la empresa:</b> crea la cuenta del administrador.</p>' +
       '<label>Nombre completo</label><input id="lic-an" maxlength="80">' +
       '<label>Usuario (sin espacios)</label><input id="lic-au" maxlength="40" autocapitalize="none" autocomplete="username">' +
@@ -115,7 +116,10 @@
     var go = o.querySelector('#lic-go');
     go.onclick = async function () {
       var e = o.querySelector('#lic-e'); e.textContent = ''; e.className = 'err';
-      var body = { clave: k.value, deviceId: deviceId(), equipo: o.querySelector('#lic-eq').value };
+      var nomEq = o.querySelector('#lic-eq').value.trim();
+      if (!nomEq) { e.textContent = 'Escribe un nombre para este equipo (ej. PC Almacén).'; o.querySelector('#lic-eq').focus(); return; }
+      try { localStorage.setItem(PFX + 'equipo_nombre', nomEq); } catch (x) {}
+      var body = { clave: k.value, deviceId: deviceId(), equipo: nomEq };
       var adm = o.querySelector('#lic-adm');
       if (!adm.hidden) {
         var p1 = o.querySelector('#lic-ap').value, p2 = o.querySelector('#lic-ap2').value;
@@ -242,6 +246,7 @@
     if (!el) { el = document.createElement('div'); el.id = 'lic-login-info'; var st = document.getElementById('auth-server-status'); card.insertBefore(el, st ? st.nextSibling : null); }
     var lic = window.compraLicencia;
     el.innerHTML = (lic && lic.empresa ? 'Licencia: <b>' + esc(lic.empresa) + '</b>' + (lic.plan ? ' · ' + esc(lic.plan) : '') + (lic.vence ? ' · vence ' + new Date(lic.vence).toLocaleDateString('es-MX') : '') + '<br>' : '') +
+      'Este equipo: <b>' + esc(localStorage.getItem(PFX + 'equipo_nombre') || 'sin nombre') + '</b> · código <b style="font-family:ui-monospace,Consolas,monospace">' + esc(deviceId().slice(0, 8)) + '</b><br>' +
       '<button type="button" id="lic-login-act">Activar este equipo con una clave</button>';
     el.querySelector('#lic-login-act').onclick = function () { pantallaActivar(); };
   }
@@ -284,6 +289,9 @@
       if (!nota) { nota = document.createElement('div'); nota.id = 'lic-sala-nota'; nota.style.cssText = 'margin:6px 0 10px;font-size:.82rem;color:#065f46;font-weight:600'; inp.parentNode.appendChild(nota); }
       nota.innerHTML = '🔒 Sala exclusiva de ' + esc((window.compraLicencia && window.compraLicencia.empresa) || 'tu empresa') + ', asignada por tu licencia. Ninguna otra empresa puede usarla. Para conectar otra computadora usa "Activar este equipo" con tu clave.';
     } else if (nota) nota.remove();
+    var eqn = document.getElementById('lic-eq-nota');
+    if (!eqn) { eqn = document.createElement('div'); eqn.id = 'lic-eq-nota'; eqn.style.cssText = 'margin:4px 0 10px;font-size:.82rem;color:#475569'; inp.parentNode.appendChild(eqn); }
+    eqn.innerHTML = '🖥️ Este equipo: <b>' + esc(localStorage.getItem(PFX + 'equipo_nombre') || 'sin nombre') + '</b> · código <b style="font-family:ui-monospace,Consolas,monospace">' + esc(deviceId().slice(0, 8)) + '</b> (así aparece en el panel de licencias)';
   }
   window.licenciaPintarSala = pintarSala;
 
