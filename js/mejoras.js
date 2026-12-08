@@ -60,13 +60,13 @@ function fixContrast() {
     if (el.closest(SKIP) || !el.textContent || !el.textContent.trim()) return;
     var cs = getComputedStyle(el), fg = rgb(cs.color); if (!fg) return;
     var bg = bgOf(el);
-    if (ratio(fg, bg.c) >= 3.2) return;
+    if (ratio(fg, bg.c) >= 4.5) return;
     /* modo oscuro con fondo claro escrito en el código: se oscurece ese fondo */
     if (dark && bg.el && lum(bg.c) > 0.4 && /background/.test(bg.el.getAttribute('style') || '') && !bg.el.closest(SKIP)) {
       if (!bg.el.hasAttribute('data-wx-bg')) bg.el.setAttribute('data-wx-bg', bg.el.style.background || bg.el.style.backgroundColor || '');
       bg.el.style.setProperty('background', '#16223a', 'important');
       bg = { c: { r: 22, g: 34, b: 58 }, el: bg.el };
-      if (ratio(fg, bg.c) >= 3.2) return;
+      if (ratio(fg, bg.c) >= 4.5) return;
     }
     var h = toHsl(fg), c2 = null;
     for (var i = 1; i <= 18; i++) {
