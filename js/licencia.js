@@ -61,7 +61,13 @@
       '#lic-ov .lock{font-size:2.4rem;text-align:center}#lic-ov .muted{font-size:.78rem;color:#94a3b8;text-align:center;margin-top:10px}' +
       '#lic-banner{position:fixed;left:50%;transform:translateX(-50%);bottom:12px;z-index:9000;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;border-radius:12px;padding:8px 12px;font-size:.85rem;font-weight:700;display:flex;gap:10px;align-items:center;box-shadow:0 6px 18px rgba(0,0,0,.12);max-width:94vw}' +
       '#lic-banner.rojo{background:#fee2e2;color:#991b1b;border-color:#fca5a5}#lic-banner button{border:0;background:transparent;font-weight:800;cursor:pointer;color:inherit}' +
-      '#lic-login-info{margin-top:10px;font-size:.76rem;color:#64748b}#lic-login-info button{background:none;border:0;color:#047857;font-weight:700;cursor:pointer;text-decoration:underline;font-size:.76rem}';
+      /* Siempre claro, aunque la app esté en modo oscuro */
+      'html #lic-ov .lc :is(input,select,textarea){background:#fff!important;color:#0f172a!important;border:1px solid #cbd5e1!important}' +
+      'html #lic-ov .lc :is(input,select,textarea)::placeholder{color:#94a3b8!important}' +
+      'html #lic-ov .lc h2{color:#064e3b!important}html #lic-ov .lc label{color:#475569!important}html #lic-ov .lc p{color:#475569!important}' +
+      'html #lic-ov .lc p b{color:#0f172a!important}html #lic-ov .lc .err{color:#b91c1c!important}html #lic-ov .lc .err.ok{color:#047857!important}' +
+      'html #lic-ov .lc .key{background:#ecfdf5!important;border:2px dashed #059669!important;color:#064e3b!important}' +
+            '#lic-login-info{margin-top:10px;font-size:.76rem;color:#64748b}#lic-login-info button{background:none;border:0;color:#047857;font-weight:700;cursor:pointer;text-decoration:underline;font-size:.76rem}';
     document.head.appendChild(s);
   }
 
