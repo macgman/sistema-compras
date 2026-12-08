@@ -1,0 +1,39 @@
+COMPRA · CAMBIO DE DISEÑO "AZUL CORPORATIVO" (08/12/2026)
+==========================================================
+
+QUÉ CAMBIÓ (solo diseño, ninguna función)
+- Nuevo archivo css/tema.css con la paleta azul corporativo para todo el sistema:
+  barra lateral, barra superior, tarjetas del Dashboard, tablas, etiquetas de
+  estado, botones, formularios, ventanas, paginación e inicio de sesión.
+- Modo oscuro rehecho: todos los textos cumplen el contraste mínimo de
+  accesibilidad web (4.5:1). Los colores escritos directamente en el HTML y en
+  el JS (verde oscuro, grises y rojos oscuros) ahora tienen su versión clara en
+  modo oscuro.
+- Los verdes de la marca anterior pasan a azul. Los verdes de "éxito"
+  (Disponible, Reportes Excel, conectado) se quedan verdes a propósito.
+- La impresión (F-361, etiquetas, reportes, kardex) no cambia: sale igual que antes.
+
+ARCHIVOS TOCADOS
+- css/tema.css ............ NUEVO (todo el diseño)
+- index.html .............. +1 línea que carga css/tema.css; color de la barra
+                            del navegador y del ícono de pestaña en azul;
+                            versión de js/mejoras.js actualizada
+- js/mejoras.js ........... el corrector automático de contraste ahora exige
+                            4.5:1 en lugar de 3.2:1 (2 números, líneas 63 y 69)
+- manifest.webmanifest .... color de la app instalada en azul
+- sw.js ................... nombre de caché nuevo (compra-shell-v36-azul) para
+                            que todas las computadoras reciban el diseño nuevo
+
+NO SE TOCÓ: app.js, almacenes.js, modulos.js, licencia.js, empresa.js,
+etiquetas.js, capa-web.js, pro-ui.js, las reglas de Firebase ni las exportaciones.
+
+CÓMO REGRESAR AL DISEÑO ANTERIOR
+- Borra en index.html la línea:
+  <link rel="stylesheet" href="css/tema.css?v=20261208-azul-1">
+
+PRUEBAS REALIZADAS
+- Contraste medido en 8 pantallas, en modo claro y oscuro (login, Dashboard,
+  Inventario, Movimientos, Nueva compra, Kardex, Usuarios y red, ventana de
+  material): 0 textos por debajo del mínimo (el diseño anterior tenía 67).
+- El navegador lee las 590 reglas de tema.css sin errores.
+- Revisado también en tamaño celular (400 px).
