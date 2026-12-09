@@ -1,0 +1,45 @@
+COMPRA · CORRECCIÓN: MATERIALES BORRADOS QUE VOLVÍAN A APARECER (09/12/2026)
+============================================================================
+
+FALLA
+En "Inventario Vale / Donación", al eliminar materiales desaparecían y luego
+volvían a aparecer.
+
+CAUSA
+El sistema no anotaba qué materiales de Vale / Donación se habían borrado
+(Inventario Compras, compras, movimientos, vales y usuarios sí lo anotan).
+Al sincronizar, el sistema junta lo que hay en Firebase con lo de la
+computadora; como el material seguía en Firebase o en otra computadora, se
+volvía a sumar. Pasaba incluso en el mismo envío del borrado.
+
+CORRECCIÓN
+- Nueva lista de borrados del Inventario Vale / Donación (deletedValesInventario),
+  igual que la de los otros inventarios: se guarda en la computadora, se sube a
+  Firebase, se respeta al juntar datos, en el almacén 2, en respaldos y al reiniciar.
+- Importar un JSON con un material que se había borrado lo vuelve a crear con
+  un número interno nuevo (para que no lo vuelva a quitar el registro de borrado).
+- Si una computadora tiene materiales de Vale / Donación nuevos que no llegaron
+  a Firebase, ahora los vuelve a subir (antes solo revisaba compras, movimientos,
+  inventario y vales).
+- Reglas de Firebase (database.rules.json) actualizadas para aceptar la lista
+  nueva con los permisos de vales.
+
+REVISADO TAMBIÉN (estaba bien)
+- Inventario Compras, compras, movimientos (Kardex), vales y usuarios ya tenían
+  su lista de borrados.
+- Todas las modificaciones que se guardan marcan la hora del cambio, así que la
+  versión más nueva gana entre computadoras.
+
+PRUEBA
+Simulación de dos computadoras con el código real de combinación:
+- Antes: tras borrar 3 de 5 materiales seguían 5 (volvían al instante).
+- Después: quedan 2 en las dos computadoras y en Firebase; un cambio de
+  existencia hecho en la otra computadora sí llega.
+
+IMPORTANTE AL INSTALAR
+1. Actualiza TODAS las computadoras (Ctrl+F5). Una computadora con la versión
+   vieja vuelve a subir los materiales borrados.
+2. Los materiales que borraste antes de esta versión no quedaron anotados:
+   bórralos una vez más después de actualizar todas las computadoras.
+3. Si ya publicaste las reglas nuevas de Firebase, publica otra vez
+   database.rules.json (trae la lista nueva).
