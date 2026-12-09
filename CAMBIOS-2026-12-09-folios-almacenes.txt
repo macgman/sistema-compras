@@ -1,0 +1,36 @@
+COMPRA · CORRECCIÓN: FOLIOS DEL OTRO ALMACÉN TARDABAN EN APARECER (09/12/2026)
+==============================================================================
+
+FALLA
+En "Historial Compras" del almacén principal, los folios usados por el almacén
+nuevo ("Folio utilizado por otro almacén") no aparecían al principio; había que
+actualizar varias veces.
+
+CAUSAS
+1. Esa lista solo vivía en memoria: al abrir el sistema empezaba vacía y
+   esperaba a descargar todo el historial compartido desde Firebase.
+2. Si la conexión a esa lista fallaba una vez (por ejemplo, al abrir antes de
+   que Firebase terminara de validar la sesión), ya no se volvía a intentar
+   sola: solo al actualizar.
+3. Al reconectar el contador de folios, el sistema vaciaba también el
+   historial y lo dejaba vacío hasta que llegara un folio nuevo.
+
+CORRECCIÓN (js/almacenes.js y js/app.js)
+- Copia local del historial compartido: al abrir el sistema se ven de
+  inmediato los folios del otro almacén que ya se conocían, y Firebase los
+  actualiza en cuanto responde.
+- Si la conexión falla, se reintenta sola (2 s, 4 s, 8 s… hasta 30 s), al
+  validar la sesión de Firebase, al volver el internet y cada 30 segundos.
+- Reconectar ya no vacía el historial.
+- Mientras llega la información aparece arriba el aviso
+  "Actualizando folios del otro almacén…".
+- La computadora que registra el folio (por ejemplo, el almacén nuevo) sube
+  cada 30 s los folios que no pudo subir antes, sin esperar a otro evento.
+
+PRUEBA
+Código real del almacén con un Firebase simulado que falla la primera vez:
+antes 0/6 (el historial se quedaba vacío hasta actualizar); ahora 6/6.
+
+INSTALAR
+Sube index.html, sw.js, este archivo y js/app.js, js/almacenes.js.
+Presiona Ctrl+F5 en todas las computadoras (las de los dos almacenes).
