@@ -4527,6 +4527,8 @@ function renderHistorialVentas() {
   const effectiveSortMode = (sortMode === 'solo-venta' || sortMode === 'solo-vale')
     ? 'reciente' : sortMode;
 
+  if (typeof window.almEnsureFolioHistory === 'function') window.almEnsureFolioHistory();
+  const crossStoreLoading = typeof window.almCrossStoreHistoryLoading === 'function' && window.almCrossStoreHistoryLoading();
   const crossStoreUses = typeof window.almGetCrossStoreFolioRecords === 'function'
     ? window.almGetCrossStoreFolioRecords() : [];
   const crossStoreRecords = crossStoreUses.map(x => ({
@@ -4589,7 +4591,10 @@ function renderHistorialVentas() {
     return effectiveSortMode === 'antiguo' ? -idComp : idComp;
   });
 
-  document.getElementById('hv-list').innerHTML = records.slice(0, 100).map(v => {
+  const crossStoreNotice = crossStoreLoading
+    ? '<div class="hv-sync-note" style="display:flex;align-items:center;gap:8px;padding:10px 14px;margin-bottom:10px;border-radius:10px;background:var(--brand-soft,#eef4ff);color:var(--t-accent,#1d4ed8);font-size:.85rem;font-weight:600"><i class="fas fa-sync fa-spin"></i> Actualizando folios del otro almacén…</div>'
+    : '';
+  document.getElementById('hv-list').innerHTML = crossStoreNotice + records.slice(0, 100).map(v => {
     if (v._recordType === 'cross-store') {
       const warehouseName = v.almacen === 'ALM1' ? 'Almacén principal' : (v.almacen === 'ALM2' ? 'Almacén nuevo' : (v.almacen || 'otro almacén'));
       const operator = v.name || v.username || 'Usuario no identificado';

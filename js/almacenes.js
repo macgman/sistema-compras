@@ -282,9 +282,11 @@
     sfRef = null; sfPath = '';
     sfSeqRef = null; sfSeqPath = '';
     folioUsageRef = null; folioUsagePath = '';
-    folioUsageByUser = {};
     folioHistoryRef = null; folioHistoryPath = '';
-    folioHistoryByFolio = {};
+    // El historial de folios y el uso por usuario NO se vacían aquí: se quedan
+    // en pantalla (y en la caché local) mientras se vuelven a conectar. Antes se
+    // borraban y el historial salía sin los folios del otro almacén hasta que
+    // llegara un cambio nuevo.
     sharedFolioRevision = 0;
   }
   function attachSharedFolio() {
@@ -859,23 +861,67 @@ function refreshCrossStoreHistoryView() {
       });
     });
   }
+  // ---- Caché local del historial compartido: al abrir el sistema se muestran
+  // de inmediato los folios del otro almacén que ya se conocían, y Firebase
+  // los actualiza en cuanto responde.
+  var folioHistoryLoadedPath = '', folioHistoryCachePath = '', folioHistoryRetry = null, folioHistoryRetryMs = 2000;
+  function historyCacheKey(path) { return STORAGE_PREFIX + 'folio_used_cache::' + path; }
+  function loadFolioHistoryCache(path) {
+    if (folioHistoryCachePath === path) return;
+    folioHistoryCachePath = path;
+    try {
+      var raw = localStorage.getItem(historyCacheKey(path));
+      var cached = raw ? JSON.parse(raw) : null;
+      if (cached && typeof cached === 'object') { folioHistoryByFolio = cached; refreshCrossStoreHistoryView(); }
+      else folioHistoryByFolio = {};
+    } catch (e) { folioHistoryByFolio = {}; }
+  }
+  var saveCacheTimer = null;
+  function saveFolioHistoryCache(path, value) {
+    clearTimeout(saveCacheTimer);
+    saveCacheTimer = setTimeout(function () {
+      try { localStorage.setItem(historyCacheKey(path), JSON.stringify(value || {})); } catch (e) {}
+    }, 400);
+  }
+  function scheduleFolioHistoryRetry() {
+    if (folioHistoryRetry) return;
+    folioHistoryRetry = setTimeout(function () {
+      folioHistoryRetry = null;
+      attachFolioUsage();
+    }, folioHistoryRetryMs);
+    folioHistoryRetryMs = Math.min(folioHistoryRetryMs * 2, 30000);
+  }
+  window.almCrossStoreHistoryLoading = function () {
+    var b = sharedBase();
+    return !!b && folioHistoryLoadedPath !== b + '/used';
+  };
+  window.almEnsureFolioHistory = function () { try { attachFolioUsage(); } catch (e) {} };
   function attachFolioHistory() {
     var b = sharedBase();
-    if (!b || !firebaseReady || !firebaseDB) return;
+    if (!b) return;
     var path = b + '/used';
+    loadFolioHistoryCache(path);
+    if (!firebaseReady || !firebaseDB) { scheduleFolioHistoryRetry(); return; }
     if (folioHistoryRef && folioHistoryPath === path) return;
     try { if (folioHistoryRef) folioHistoryRef.off(); } catch (e) {}
     folioHistoryPath = path;
     var myRef = firebaseDB.ref(path);
     folioHistoryRef = myRef;
     myRef.on('value', function (snap) {
+      if (folioHistoryRef !== myRef) return;
       folioHistoryByFolio = snap.val() || {};
+      folioHistoryLoadedPath = path;
+      folioHistoryRetryMs = 2000;
+      saveFolioHistoryCache(path, folioHistoryByFolio);
       refreshCrossStoreHistoryView();
       pruneDeletedFolioHistoryFromTombstones().catch(function () {});
     }, function (err) {
       if (folioHistoryRef === myRef) { folioHistoryRef = null; folioHistoryPath = ''; }
-      console.warn('[ALMACENES] Historial compartido de folios no disponible:', err && err.message);
+      console.warn('[ALMACENES] Historial compartido de folios no disponible; se reintenta solo:', err && err.message);
       reportFolioDenied(err);
+      // Suele pasar si se conecta antes de que Firebase termine de validar la
+      // sesión: se vuelve a intentar solo (2 s, 4 s, 8 s… hasta 30 s).
+      scheduleFolioHistoryRetry();
     });
   }
   window.almGetCrossStoreFolioRecords = function () {
@@ -909,7 +955,8 @@ function refreshCrossStoreHistoryView() {
   }
   function attachFolioUsage() {
     var b = sharedBase();
-    if (!b || !firebaseReady || !firebaseDB) return;
+    if (!b) return;
+    if (!firebaseReady || !firebaseDB) { attachFolioHistory(); return; }
     var path = b + '/usage';
     if (folioUsageRef && folioUsagePath === path) { attachFolioHistory(); return; }
     try { if (folioUsageRef) folioUsageRef.off(); } catch (e) {}
@@ -925,9 +972,38 @@ function refreshCrossStoreHistoryView() {
       flushPendingFolioHistoryDeletes().catch(function () {});
     }, function (err) {
       if (folioUsageRef === myRef) { folioUsageRef = null; folioUsagePath = ''; }
-      console.warn('[ALMACENES] Uso de folios por usuario no disponible:', err && err.message);
+      console.warn('[ALMACENES] Uso de folios por usuario no disponible; se reintenta solo:', err && err.message);
+      scheduleFolioHistoryRetry();
     });
   }
+  // Reconexión automática: al validar la sesión de Firebase, al volver el
+  // internet y cada 30 s se asegura que el historial esté escuchando y se
+  // suben los folios que quedaron pendientes en esta computadora.
+  (function () {
+    var hooked = false;
+    function hookAuth() {
+      if (hooked) return;
+      try {
+        if (typeof firebase === 'undefined' || !firebase.auth || !firebaseApp) return;
+        hooked = true;
+        firebase.auth(firebaseApp).onAuthStateChanged(function (u) {
+          if (u && sessUser()) { folioHistoryRetryMs = 2000; setTimeout(function () { attachFolioUsage(); }, 300); }
+        });
+      } catch (e) {}
+    }
+    window.addEventListener('online', function () {
+      if (!sessUser()) return;
+      folioHistoryRetryMs = 2000; attachFolioUsage();
+      flushPendingFolioUsage().catch(function () {});
+    });
+    setInterval(function () {
+      if (!sessUser()) return;
+      hookAuth();
+      if (!folioHistoryRef || !folioUsageRef) attachFolioUsage();
+      flushPendingFolioUsage().catch(function () {});
+    }, 30000);
+    setTimeout(hookAuth, 1500);
+  })();
   window.almRegisterFolioUse = async function (folio, type, recordId, recordDate) {
     var user = currentUser || sessUser();
     if (!user || !folio) return false;
