@@ -276,19 +276,21 @@ let users = DEFAULT_USERS.map(u => ({...u}));
 // LEGACY_PERMISSION_ALIASES para no romper usuarios ya existentes.
 const COMPRA_PERMISSION_GROUPS = [
   ['Dashboard', [
-    ['dashboard.view','Dashboard']
+    ['dashboard.view','Ver Dashboard']
   ]],
   ['Inventario', [
     ['inventory.view','Consultar inventario'], ['inventory.receive','Registrar entrada por remisión'], ['inventory.receipts.view','Consultar entradas por remisión'], ['inventory.receipts.edit','Modificar entradas por remisión'], ['inventory.receipts.delete','Cancelar / eliminar entradas por remisión'], ['inventory.create','Agregar materiales'],
     ['inventory.edit','Modificar materiales'], ['inventory.delete','Eliminar materiales'],
-    ['inventory.import','Carga masiva / importar']
+    ['inventory.import','Carga masiva / importar'],
+    ['inventory.lock','Bloquear / desbloquear materiales'], ['stock.min.edit','Modificar stock mínimo y destinatarios de alertas']
   ]],
   ['Inventario físico', [
     ['physical.view','Consultar inventario físico'], ['physical.edit','Modificar inventario físico']
   ]],
   ['Compras', [
     ['purchases.create','Registrar compras'], ['purchases.view','Consultar historial de compras'],
-    ['purchases.edit','Modificar compras'], ['purchases.delete','Eliminar compras']
+    ['purchases.edit','Modificar compras'], ['purchases.delete','Eliminar compras'],
+    ['suppliers.manage','Gestionar proveedores']
   ]],
   ['Vales manuales y donaciones', [
     ['vouchers.view','Consultar vales'], ['vouchers.create','Crear vales'],
@@ -298,19 +300,21 @@ const COMPRA_PERMISSION_GROUPS = [
     ['movements.view','Consultar movimientos'], ['movements.edit','Modificar movimientos'],
     ['kardex.view','Consultar Kardex'], ['kardex.adjust','Ajustes de Kardex']
   ]],
-  ['Reportes y folios', [
-    ['reports.export','Exportar reportes'], ['folios.edit','Modificar folios']
+  ['Reportes, folios y etiquetas', [
+    ['reports.export','Exportar reportes'], ['reports.materials.view','Consultar Ventas por Material'],
+    ['folios.print','Imprimir folios (F-361)'], ['folios.edit','Modificar folios'],
+    ['labels.print','Imprimir etiquetas']
   ]],
   ['Usuarios y configuración', [
     ['users.manage','Gestionar usuarios'], ['settings.view','Consultar configuración'],
-    ['settings.connection.edit','Modificar conexión']
+    ['settings.connection.edit','Modificar conexión'], ['company.edit','Modificar datos de la empresa']
   ]],
   ['Respaldos', [
     ['backup.view','Consultar respaldos'], ['backup.export','Crear respaldos'],
     ['backup.restore','Restaurar respaldos'], ['backup.delete','Eliminar respaldos (requiere almacenamiento central)']
   ]],
   ['Sistema', [
-    ['system.reset','Borrar todos los datos (exclusivo MASTER)']
+    ['system.reset','Borrar todos los datos']
   ]]
 ];
 const COMPRA_PERMISSIONS = COMPRA_PERMISSION_GROUPS.flatMap(group => group[1]);
@@ -329,8 +333,36 @@ function expandPermissionAliases(list) {
 }
 const COMPRA_USER_DEFAULTS = [
   'dashboard.view','inventory.view','purchases.create','purchases.view',
-  'vouchers.view','vouchers.create','movements.view','kardex.view','reports.export'
+  'vouchers.view','vouchers.create','movements.view','kardex.view','reports.export',
+  'reports.materials.view','folios.print','labels.print'
 ];
+// Versión 2 del catálogo (08/12/2026). Los usuarios guardados antes reciben
+// los permisos nuevos según lo que ya podían hacer, para que nadie pierda acceso.
+// Cuando el administrador vuelve a guardar al usuario, cuenta lo que marque.
+const PERMISSIONS_VERSION = 2;
+const PERMISSION_INHERIT_V2 = {
+  'inventory.lock': ['inventory.edit'],
+  'stock.min.edit': ['inventory.edit'],
+  'suppliers.manage': ['purchases.create','purchases.edit'],
+  'reports.materials.view': ['reports.export'],
+  'folios.print': ['reports.export'],
+  'labels.print': ['inventory.view'],
+  'company.edit': ['users.manage']
+};
+function withInheritedPermissions(list, user) {
+  const out = new Set(list);
+  if ((Number(user && user.permissionsVersion) || 0) >= PERMISSIONS_VERSION) return [...out];
+  Object.entries(PERMISSION_INHERIT_V2).forEach(([key, sources]) => {
+    if (sources.some(src => out.has(src))) out.add(key);
+  });
+  if (user && user.role === 'admin') out.add('company.edit');
+  return [...out];
+}
+function effectivePermissionList(user) {
+  if (!user) return [];
+  const raw = Array.isArray(user.permissions) ? user.permissions : defaultPermissionsForRole(user.role);
+  return withInheritedPermissions(expandPermissionAliases(raw), user);
+}
 const COMPRA_ADMIN_DEFAULTS = COMPRA_PERMISSIONS.map(p => p[0])
   .filter(p => !['system.reset'].includes(p));
 function isMasterUser(user = currentUser) { return !!user && user.role === 'master'; }
@@ -345,7 +377,8 @@ function userHasPermission(permission, user = currentUser) {
   if (!user) return false;
   if (permission === 'system.reset') return user.role === 'master';
   if (user.role === 'master') return true;
-  const list = expandPermissionAliases(Array.isArray(user.permissions) ? user.permissions : defaultPermissionsForRole(user.role));
+  if (user.active === false) return false;
+  const list = effectivePermissionList(user);
   const aliases = LEGACY_PERMISSION_ALIASES[permission] || [];
   return list.includes(permission) || aliases.some(key => list.includes(key));
 }
@@ -356,8 +389,8 @@ function requirePermission(permission, message = 'No tienes permiso para realiza
 }
 function normalizeUserPermissions(user) {
   if (!user || user.role === 'master') return user;
-  if (!Array.isArray(user.permissions)) user.permissions = defaultPermissionsForRole(user.role);
-  user.permissions = expandPermissionAliases(user.permissions).filter(p => p !== 'system.reset');
+  user.permissions = effectivePermissionList(user).filter(p => p !== 'system.reset');
+  user.permissionsVersion = PERMISSIONS_VERSION;
   return user;
 }
 function renderPermissionEditor(selected = COMPRA_USER_DEFAULTS) {
@@ -419,8 +452,18 @@ function applyGranularPermissions() {
       'nav-kardex': ['kardex.view','kardex.adjust'],
       'nav-entradas': ['inventory.receive','inventory.receipts.view','inventory.receipts.edit','inventory.receipts.delete']
     }[el.id];
-    setVisible(el, navAccess ? hasAnyPermission(navAccess) : (el.dataset.permission === 'inventory.edit-or-delete' ? hasAnyPermission(['inventory.edit','inventory.delete']) : userHasPermission(el.dataset.permission)));
+    const dp = el.dataset.permission || '';
+    setVisible(el, navAccess ? hasAnyPermission(navAccess)
+      : (dp === 'inventory.edit-or-delete' ? hasAnyPermission(['inventory.edit','inventory.delete'])
+      : (dp.includes('|') ? hasAnyPermission(dp.split('|')) : userHasPermission(dp))));
   });
+  // Todas las opciones del menú siguen la misma regla que showSection().
+  Object.keys(SECTION_ACCESS).forEach(name => {
+    setVisible(document.getElementById('nav-' + name), canAccessSection(name));
+  });
+  setVisible(document.getElementById('nav-imprimir-folios'), userHasPermission('folios.print'));
+  setVisible(document.getElementById('nav-imprimir-etiquetas'), userHasPermission('labels.print'));
+  setVisible(document.getElementById('venta-mode-tab'), hasAnyPermission(['purchases.create','purchases.edit']));
   const config = document.getElementById('section-config');
   if (config) {
     const userCard = config.querySelector(':scope > .net-box');
@@ -446,16 +489,7 @@ function applyGranularPermissions() {
     }
   }
   document.querySelectorAll('[data-master-only]').forEach(el => setVisible(el, isMasterUser()));
-  setVisible(document.getElementById('nav-ordenes'),
-    hasAnyPermission(['purchases.view','purchases.create','purchases.edit','purchases.delete']));
-  setVisible(document.getElementById('nav-stock-minimo'), userHasPermission('inventory.view'));
-  // El Dashboard es de consulta general para cualquier rol autenticado.
-  setVisible(document.getElementById('nav-dashboard'), !!currentUser);
   setVisible(document.getElementById('vale-mode-tab'), hasAnyPermission(['vouchers.create','vouchers.edit']));
-  setVisible(document.getElementById('nav-inv-fisico'), hasAnyPermission(['physical.view','physical.edit']));
-  setVisible(document.getElementById('nav-vale-inventario'), hasAnyPermission(['vouchers.view','vouchers.create','vouchers.edit','vouchers.delete']));
-  setVisible(document.getElementById('nav-historial-ventas'), hasAnyPermission(['purchases.view','purchases.edit','purchases.delete','vouchers.view','vouchers.edit','vouchers.delete']));
-  setVisible(document.getElementById('nav-config'), hasAnyPermission(['users.manage','settings.view','settings.connection.edit','backup.view','backup.export','backup.restore','backup.delete']));
   setVisible(document.querySelector('#section-inventario button[onclick*="openProductModal"]'), userHasPermission('inventory.create'), 'inline-flex');
   setVisible(document.querySelector('#section-inventario button[onclick*="bulk-excel-input"]'), userHasPermission('inventory.import'), 'inline-flex');
   setVisible(document.getElementById('btn-delete-prod'), userHasPermission('inventory.delete'), 'inline-flex');
@@ -479,7 +513,211 @@ function applyGranularPermissions() {
     setVisible(valeSection.querySelector('button[onclick*="exportValeInventoryExcel"]'), report, 'inline-flex');
     setVisible(valeSection.querySelector('button[onclick*="exportValeInventoryJSON"]'), report, 'inline-flex');
   }
+  updateNavGroupHeaders();
 }
+// Oculta los títulos del menú (Inventario, Compras, Control…) cuando el
+// usuario no tiene ninguna opción visible debajo de ellos.
+function updateNavGroupHeaders() {
+  const nav = document.querySelector('#sidebar nav');
+  if (!nav) return;
+  let header = null, anyVisible = false;
+  const close = () => { if (header) header.style.display = anyVisible ? '' : 'none'; };
+  [...nav.children].forEach(el => {
+    if (el.classList.contains('nav-group')) { close(); header = el; anyVisible = false; }
+    else if (el.tagName === 'A' && el.style.display !== 'none' && !el.hidden) anyVisible = true;
+  });
+  close();
+}
+window.updateNavGroupHeaders = updateNavGroupHeaders;
+
+// ---------------------------------------------------------------
+// Acceso a secciones: una sola tabla para el menú, Ctrl+K, la URL y showSection.
+// ---------------------------------------------------------------
+const SECTION_ACCESS = {
+  dashboard: ['dashboard.view'],
+  inventario: ['inventory.view','inventory.create','inventory.edit','inventory.delete','inventory.import'],
+  'vale-inventario': ['vouchers.view','vouchers.create','vouchers.edit','vouchers.delete'],
+  'inv-fisico': ['physical.view','physical.edit'],
+  ventas: ['purchases.create','purchases.edit','vouchers.create','vouchers.edit'],
+  'vale-manual': ['vouchers.create','vouchers.edit'],
+  'historial-ventas': ['purchases.view','purchases.edit','purchases.delete','vouchers.view','vouchers.edit','vouchers.delete'],
+  'ventas-material': ['reports.materials.view'],
+  movimientos: ['movements.view','movements.edit'],
+  kardex: ['kardex.view','kardex.adjust'],
+  config: ['users.manage','settings.view','settings.connection.edit','backup.view','backup.export','backup.restore','backup.delete','company.edit'],
+  'stock-minimo': ['inventory.view','stock.min.edit'],
+  ordenes: ['purchases.view','purchases.create','purchases.edit','purchases.delete','suppliers.manage'],
+  entradas: ['inventory.receive','inventory.receipts.view','inventory.receipts.edit','inventory.receipts.delete'],
+  seguridad: ['users.manage']
+};
+const SECTION_ORDER = ['dashboard','inventario','ventas','historial-ventas','vale-inventario','movimientos','kardex',
+  'entradas','ordenes','stock-minimo','inv-fisico','ventas-material','config','seguridad'];
+function canAccessSection(name, user = currentUser) {
+  if (!user) return false;
+  const keys = SECTION_ACCESS[name];
+  return keys ? hasAnyPermission(keys, user) : true;
+}
+function firstAllowedSection() {
+  return SECTION_ORDER.find(name => document.getElementById('section-' + name) && canAccessSection(name)) || null;
+}
+window.canAccessSection = canAccessSection;
+window.firstAllowedSection = firstAllowedSection;
+
+// Mantiene la sesión abierta al día con la lista de usuarios sincronizada:
+// si el administrador cambia permisos, rol o desactiva la cuenta, se aplica
+// en ese momento sin cerrar sesión.
+let _permSyncSig = '';
+function syncSessionFromUsers(showNotice = true) {
+  if (!currentUser || isMasterUser()) return;
+  const rec = (Array.isArray(users) ? users : []).find(u =>
+    (currentUser.id != null && String(u.id) === String(currentUser.id)) ||
+    String(u.username || '').toLowerCase() === String(currentUser.username || '').toLowerCase());
+  if (!rec) return;
+  if (rec.active === false) {
+    showToast('Tu cuenta fue desactivada por el administrador.', 'error');
+    setTimeout(() => { try { logout(); } catch (e) {} }, 400);
+    return;
+  }
+  const before = JSON.stringify([currentUser.role, effectivePermissionList(currentUser).sort()]);
+  if (rec.role && rec.role !== 'master') currentUser.role = rec.role;
+  if (Array.isArray(rec.permissions)) currentUser.permissions = rec.permissions.slice();
+  currentUser.permissionsVersion = Number(rec.permissionsVersion) || 0;
+  currentUser.permissionsConfigured = rec.permissionsConfigured === true;
+  normalizeUserPermissions(currentUser);
+  const after = JSON.stringify([currentUser.role, effectivePermissionList(currentUser).sort()]);
+  try { sessionStorage.setItem(STORAGE_PREFIX + 'session', JSON.stringify(currentUser)); } catch (e) {}
+  if (before === after && _permSyncSig === after) return;
+  const changed = _permSyncSig !== '' && before !== after;
+  _permSyncSig = after;
+  if (before === after) return;
+  try { applyUserRoleBadges(); applyGranularPermissions(); } catch (e) {}
+  const visible = [...document.querySelectorAll('.section')].find(s => s.style.display === 'block');
+  const name = visible ? visible.id.replace(/^section-/, '') : null;
+  if (name && !canAccessSection(name)) goToFirstAllowedSection();
+  if (showNotice && changed !== false) showToast('Tus permisos fueron actualizados por el administrador.');
+  if (changed) refreshAuthSession('permisos-cambiados');
+}
+window.syncSessionFromUsers = syncSessionFromUsers;
+// ---------------------------------------------------------------
+// Qué partes de la base puede escribir cada permiso. DEBE coincidir con
+// tools/generar-reglas.py (reglas de Firebase). La app solo envía lo permitido,
+// así una escritura rechazada nunca bloquea las demás del mismo envío.
+// ---------------------------------------------------------------
+const _W_INV = ['inventory.create','inventory.edit','inventory.delete','inventory.import','inventory.lock',
+  'inventory.receive','inventory.receipts.edit','inventory.receipts.delete','physical.edit','kardex.adjust','movements.edit',
+  'purchases.create','purchases.edit','purchases.delete','backup.restore'];
+const _W_VALES = ['vouchers.create','vouchers.edit','vouchers.delete','backup.restore'];
+const _W_COMPRAS = ['purchases.create','purchases.edit','purchases.delete','backup.restore'];
+const _W_FOLIO = ['purchases.create','purchases.edit','purchases.delete','vouchers.create','vouchers.edit','vouchers.delete',
+  'folios.edit','inventory.receive','inventory.receipts.edit','inventory.receipts.delete','backup.restore'];
+const DATA_WRITE_PERMISSIONS = {
+  products: _W_INV, deletedProducts: _W_INV,
+  movimientos: _W_INV.concat(_W_VALES), deletedMovimientos: _W_INV.concat(_W_VALES),
+  ventas: _W_COMPRAS, deletedVentas: _W_COMPRAS,
+  valesManuales: _W_VALES, deletedValesManuales: _W_VALES, valesInventario: _W_VALES, deletedValesInventario: _W_VALES,
+  currentFolio: _W_FOLIO, currentFolioUpdatedAt: _W_FOLIO, folioSequence: _W_FOLIO,
+  users: ['users.manage'], deletedUsers: ['users.manage']
+};
+function canWriteCloudPath(path) {
+  if (isMasterUser()) return true;
+  if (path === 'meta') return true;
+  if (path === 'folioState' || path.startsWith('folioState/')) return hasAnyPermission(_W_FOLIO);
+  const m = /^data\/([^/]+)/.exec(path);
+  if (!m) return userHasPermission('users.manage');
+  return hasAnyPermission(DATA_WRITE_PERMISSIONS[m[1]] || ['users.manage']);
+}
+function filterCloudDeltaByPermission(delta) {
+  if (!delta || isMasterUser()) return delta;
+  const out = {}; let real = 0;
+  Object.keys(delta).forEach(path => {
+    if (!canWriteCloudPath(path)) return;
+    out[path] = delta[path];
+    if (path !== 'meta') real++;
+  });
+  return real ? out : {};
+}
+window.filterCloudDeltaByPermission = filterCloudDeltaByPermission;
+window.canWriteFolioCloud = function () { return isMasterUser() || hasAnyPermission(_W_FOLIO); };
+
+// Sello de permisos: al editar/desactivar/borrar a un usuario se cambia; un
+// token con el sello viejo ya no puede escribir hasta renovarse (reglas Firebase).
+function permUserKey(username) {
+  return String(username || '').trim().toLowerCase().replace(/[.#$\[\]\/]/g, '_').slice(0, 120) || '_';
+}
+async function writePermStamp(...usernames) {
+  try {
+    if (!cloudRoomId || !initFirebase() || !firebaseDB) return;
+    const main = String(typeof getMainRoomPath === 'function' ? getMainRoomPath() : getFirebaseRoomPath()).split('/').pop();
+    if (!main) return;
+    const now = Date.now();
+    const up = {};
+    [...new Set(usernames.filter(Boolean).map(permUserKey))].forEach(k => { up[k] = now; });
+    if (Object.keys(up).length) await fbWithTimeout(firebaseDB.ref('compraPro/permStamp/' + main).update(up), 8000);
+  } catch (e) { console.warn('No se pudo actualizar el sello de permisos:', e); }
+}
+
+// Renueva el pase de Firebase con los permisos actuales, sin pedir contraseña.
+let _authRefreshAt = 0, _authRefreshing = null;
+async function refreshAuthSession(reason = '') {
+  if (!currentUser) return false;
+  if (_authRefreshing) return _authRefreshing;
+  if (Date.now() - _authRefreshAt < 20000) return false;
+  _authRefreshAt = Date.now();
+  _authRefreshing = (async () => {
+    try {
+      if (typeof firebase === 'undefined' || !initFirebase()) return false;
+      const auth = firebase.auth(firebaseApp);
+      if (!auth.currentUser) return false;
+      const idToken = await auth.currentUser.getIdToken(true);
+      const response = await fetch(COMPRA_PRO_AUTH_API + '/auth/refresh', {
+        method: 'POST', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + idToken },
+        body: JSON.stringify({ reason })
+      });
+      let result = {};
+      try { result = await response.json(); } catch (_) {}
+      if (!response.ok || !result.ok || !result.token) {
+        if (result.code === 'user-inactive' || result.code === 'user-removed') {
+          showToast(result.error || 'Tu cuenta ya no está activa.', 'error');
+          setTimeout(() => { try { logout(); } catch (e) {} }, 600);
+        }
+        return false;
+      }
+      await auth.signInWithCustomToken(result.token);
+      if (result.user && currentUser) {
+        if (result.user.role && result.user.role !== 'master') currentUser.role = result.user.role;
+        if (Array.isArray(result.user.permissions)) currentUser.permissions = result.user.permissions;
+        currentUser.permissionsVersion = Number(result.user.permissionsVersion) || 0;
+        normalizeUserPermissions(currentUser);
+        try { sessionStorage.setItem(STORAGE_PREFIX + 'session', JSON.stringify(currentUser)); } catch (e) {}
+        try { applyUserRoleBadges(); applyGranularPermissions(); } catch (e) {}
+      }
+      return true;
+    } catch (e) {
+      console.warn('No se pudo renovar la sesión:', e);
+      return false;
+    } finally { _authRefreshing = null; }
+  })();
+  return _authRefreshing;
+}
+window.refreshAuthSession = refreshAuthSession;
+
+function goToFirstAllowedSection() {
+  const first = firstAllowedSection();
+  const notice = document.getElementById('no-permissions-notice');
+  if (first) { if (notice) notice.remove(); showSection(first); return; }
+  document.querySelectorAll('.section').forEach(s => s.style.display = 'none');
+  if (!notice) {
+    const box = document.createElement('div');
+    box.id = 'no-permissions-notice'; box.className = 'net-box';
+    box.style.cssText = 'max-width:520px;margin:40px auto;text-align:center';
+    box.innerHTML = '<h3 style="margin-bottom:8px"><i class="fas fa-lock"></i> Sin permisos asignados</h3>' +
+      '<p>Tu usuario todavía no tiene acceso a ninguna sección. Pide al administrador que te asigne permisos.</p>';
+    const content = document.getElementById('content');
+    if (content) content.appendChild(box);
+  }
+}
+window.goToFirstAllowedSection = goToFirstAllowedSection;
 
 
 function ensureLoginUsers() {
@@ -550,6 +788,9 @@ function mergeUsers(localArr, remoteArr) {
 
 // --- CORRECCIÓN SINCRONIZACIÓN DE BORRADOS (TOMBSTONES) ---
 let deletedProducts = [], deletedVentas = [], deletedMovimientos = [], deletedUsers = [], deletedValesManuales = [];
+// Borrados del Inventario Vale / Donación. Sin esta lista, al juntar los datos
+// de Firebase o de otra computadora los materiales eliminados volvían a aparecer.
+let deletedValesInventario = [];
 
 let invPage = 1, invPerPage = 25, ifPage = 1, ifPerPage = 50, ifCounts = {};
 let ventaItems = [], editingVentaId = null, ventaSearchResults = [];
@@ -717,6 +958,7 @@ function buildFirebasePayload() {
       deletedProducts,
       deletedVentas,
       deletedValesManuales,
+      deletedValesInventario,
       deletedMovimientos,
       deletedUsers
     },
@@ -802,7 +1044,7 @@ function mergeFirebaseState(remote) {
   // Firebase devuelve una lista como objeto {0:…,2:…} si tiene huecos; sin
   // esto esa colección no se combinaba y se perdían cambios de otras PCs.
   ['products','ventas','movimientos','valesManuales','valesInventario','users',
-   'deletedProducts','deletedVentas','deletedValesManuales','deletedMovimientos','deletedUsers'].forEach(k => {
+   'deletedProducts','deletedVentas','deletedValesManuales','deletedValesInventario','deletedMovimientos','deletedUsers'].forEach(k => {
     if (d[k] && typeof d[k] === 'object' && !Array.isArray(d[k])) d[k] = Object.values(d[k]).filter(Boolean);
   });
 
@@ -811,6 +1053,7 @@ function mergeFirebaseState(remote) {
   deletedProducts = mergeTombstones(deletedProducts, d.deletedProducts);
   deletedVentas = mergeTombstones(deletedVentas, d.deletedVentas);
   deletedValesManuales = mergeTombstones(deletedValesManuales, d.deletedValesManuales);
+  deletedValesInventario = mergeTombstones(deletedValesInventario, d.deletedValesInventario);
   deletedMovimientos = mergeTombstones(deletedMovimientos, d.deletedMovimientos);
   deletedUsers = mergeTombstones(deletedUsers, d.deletedUsers);
 
@@ -827,7 +1070,9 @@ function mergeFirebaseState(remote) {
     valesManuales = applyTombstones(mergeCollections(valesManuales, d.valesManuales), deletedValesManuales);
   }
   if (Array.isArray(d.valesInventario)) {
-    valesInventario = mergeCollections(valesInventario, d.valesInventario);
+    valesInventario = applyTombstones(mergeCollections(valesInventario, d.valesInventario), deletedValesInventario);
+  } else {
+    valesInventario = applyTombstones(valesInventario, deletedValesInventario);
   }
   if (Array.isArray(d.users)) {
     users = applyTombstones(mergeUsers(users, d.users), deletedUsers);
@@ -883,9 +1128,11 @@ function mergeFirebaseState(remote) {
   products = applyTombstones(products, deletedProducts);
   ventas = applyTombstones(ventas, deletedVentas);
   valesManuales = applyTombstones(valesManuales, deletedValesManuales);
+  valesInventario = applyTombstones(valesInventario, deletedValesInventario);
   movimientos = applyTombstones(movimientos, deletedMovimientos);
   users = applyTombstones(users, deletedUsers);
   try { reconcileStockWithKardex(); } catch (e) { console.warn('Conciliación Kardex:', e); }
+  try { syncSessionFromUsers(true); } catch (e) { console.warn('Permisos:', e); }
 }
 
 let _unsyncedPushTimer = null;
@@ -1205,6 +1452,14 @@ async function broadcastFullSyncInner(fromFirebaseListener = false, localAlready
     // la base completa, varios MB, en cada venta o movimiento).
     let delta = null;
     try { delta = (remote && remote.data) ? buildFirebaseDelta(remote, cleanPayload) : null; } catch (e) { delta = null; }
+    // Sin diferencias calculables: MASTER (o quien crea una sala vacía con
+    // permiso de usuarios) escribe la sala completa; los demás, solo sus partes.
+    if (!delta && !isMasterUser() && !(!(remote && remote.data) && userHasPermission('users.manage'))) {
+      delta = {};
+      Object.keys(cleanPayload.data || {}).forEach(k => { delta['data/' + k] = cleanPayload.data[k]; });
+      delta.folioState = cleanPayload.folioState;
+    }
+    if (delta) delta = filterCloudDeltaByPermission(delta);
     let sentJson = json;
     let setPromise;
     if (delta && !Object.keys(delta).length) {
@@ -1246,6 +1501,15 @@ async function broadcastFullSyncInner(fromFirebaseListener = false, localAlready
     }
   } catch (e) {
     console.error('Error escribiendo en Firebase:', e);
+    const denied = /permission[_ ]denied/i.test(String((e && (e.code || e.message)) || ''));
+    if (denied) {
+      updateCloudBadge('connecting', 'Actualizando tus permisos…');
+      const renewed = await refreshAuthSession('escritura-rechazada');
+      if (renewed) { scheduleSyncRetry(1500); return; }
+      showToast('Firebase rechazó el cambio: tu usuario no tiene permiso para guardarlo. Se quedó solo en este equipo.', 'error');
+      updateCloudBadge('online', 'En Línea: ' + cloudRoomId + ' · Firebase');
+      return;
+    }
     updateCloudBadge('offline', 'Sin sincronización con Firebase');
     showToast('No se pudo sincronizar con Firebase; datos guardados localmente', 'warning');
   }
@@ -1265,6 +1529,7 @@ async function saveLocalData() {
     idbSetMetaIfChanged('deletedProducts', deletedProducts),
     idbSetMetaIfChanged('deletedVentas', deletedVentas),
     idbSetMetaIfChanged('deletedValesManuales', deletedValesManuales),
+    idbSetMetaIfChanged('deletedValesInventario', deletedValesInventario),
     idbSetMetaIfChanged('deletedMovimientos', deletedMovimientos),
     idbSetMetaIfChanged('deletedUsers', deletedUsers)
   ]);
@@ -1727,6 +1992,7 @@ async function init() {
   deletedProducts = await idbGetMeta('deletedProducts', []);
   deletedVentas = await idbGetMeta('deletedVentas', []);
   deletedValesManuales = await idbGetMeta('deletedValesManuales', []);
+  deletedValesInventario = await idbGetMeta('deletedValesInventario', []);
   deletedMovimientos = await idbGetMeta('deletedMovimientos', []);
   deletedUsers = await idbGetMeta('deletedUsers', []);
   try { reconcileStockWithKardex(); } catch (e) { console.warn('Conciliación Kardex:', e); }
@@ -1744,6 +2010,7 @@ async function init() {
   products = applyTombstones(products, deletedProducts);
   ventas = applyTombstones(ventas, deletedVentas);
   valesManuales = applyTombstones(valesManuales, deletedValesManuales);
+  valesInventario = applyTombstones(valesInventario, deletedValesInventario);
   movimientos = applyTombstones(movimientos, deletedMovimientos);
   users = applyTombstones(users, deletedUsers);
   syncMovimientoClientesFromVentas();
@@ -1984,6 +2251,7 @@ async function attemptLoginMulti() {
       username: String(result.user.username || username),
       permissions: Array.isArray(result.user.permissions) ? expandPermissionAliases(result.user.permissions) : undefined,
       permissionsConfigured: result.user.permissionsConfigured === true,
+      permissionsVersion: Number(result.user.permissionsVersion) || 0,
       almacenId: result.user.almacenId || undefined
     };
     normalizeUserPermissions(currentUser);
@@ -2015,8 +2283,18 @@ async function attemptLoginMulti() {
   }
 }
 
+function applyUserRoleBadges() {
+  const role = currentUser?.role || 'user';
+  document.body.className = role === 'master' ? 'is-master is-admin' : (role === 'admin' ? 'is-admin' : (role === 'folio' ? 'is-folio' : 'is-user'));
+  const roleTag = document.getElementById('role-tag');
+  if (roleTag) {
+    roleTag.textContent = role === 'master' ? 'MASTER' : (role === 'admin' ? 'ADMINISTRADOR' : (role === 'folio' ? 'USUARIO + FOLIO' : 'USUARIO'));
+    roleTag.className = 'role-badge ' + (role === 'master' ? 'role-master' : (role === 'admin' ? 'role-admin' : 'role-user'));
+  }
+}
 function applyUserRole() {
   const role = currentUser?.role || 'user';
+  syncSessionFromUsers(false);
   normalizeUserPermissions(currentUser);
   document.body.className = role === 'master' ? 'is-master is-admin' : (role === 'admin' ? 'is-admin' : (role === 'folio' ? 'is-folio' : 'is-user'));
   const roleLabel = role === 'master' ? 'MASTER' : (role === 'admin' ? 'ADMINISTRADOR' : (role === 'folio' ? 'USUARIO + FOLIO' : 'USUARIO'));
@@ -2030,7 +2308,8 @@ function applyUserRole() {
   const overlay = document.getElementById('login-overlay');
   if (overlay) overlay.style.display = 'none';
   applyGranularPermissions();
-  showSection('dashboard');
+  _permSyncSig = JSON.stringify([currentUser.role, effectivePermissionList(currentUser).sort()]);
+  goToFirstAllowedSection();
 }
 
 async function logout(reason) {
@@ -2111,7 +2390,7 @@ function openUserModal(id = null) {
     !permissionsWereConfigured && (!savedPermissions || savedPermissions.length === 0));
   renderPermissionEditor(legacyAdminWithoutPermissions || !savedPermissions
     ? defaultPermissionsForRole(u?.role || 'user')
-    : savedPermissions);
+    : withInheritedPermissions(expandPermissionAliases(savedPermissions), u));
   document.getElementById('modal-user-title').innerHTML = u ? '<i class="fas fa-user-edit" style="color:var(--primary); margin-right:8px;"></i>Editar Usuario' : '<i class="fas fa-user-plus" style="color:var(--primary); margin-right:8px;"></i>Nuevo Usuario';
   openModal('modal-user');
 }
@@ -2155,6 +2434,7 @@ async function saveUserData() {
     if (existingTarget?.role === 'admin' && !isMasterUser()) { showToast('Solo MASTER puede modificar administradores.', 'error'); return; }
     const idx = users.findIndex(u => String(u.id) === String(id));
     if (idx >= 0) {
+      if (users[idx].username !== username) users[idx]._prevUsername = users[idx].username;
       users[idx].name = name;
       users[idx].username = username;
       if (users[idx].role === 'master' && !isMasterUser()) {
@@ -2164,6 +2444,7 @@ async function saveUserData() {
       users[idx].almacenId = almacenId;
       users[idx].permissions = role === 'master' ? [] : permissions;
       users[idx].permissionsConfigured = role !== 'master';
+      users[idx].permissionsVersion = PERMISSIONS_VERSION;
       users[idx].updatedAt = now;
       if (pass) users[idx].passHash = await hashSHA256(pass);
     }
@@ -2177,20 +2458,23 @@ async function saveUserData() {
       almacenId,
       permissions: role === 'master' ? [] : permissions,
       permissionsConfigured: role !== 'master',
+      permissionsVersion: PERMISSIONS_VERSION,
       active: true,
       updatedAt: now
     });
   }
 
-  const editingCurrentUser = !!(currentUser && String(currentUser.id) === String(id));
-  // No se alteran los permisos de una sesión ya iniciada. El usuario deberá
-  // cerrar sesión y volver a entrar para recibir un token con los permisos nuevos.
+  // Los permisos nuevos llegan solos a la sesión abierta del usuario en cuanto
+  // se sincroniza (ver syncSessionFromUsers); no necesita cerrar sesión.
+  // Primero el sello: su token viejo deja de poder escribir en Firebase.
+  const _prevName = id ? (users.find(u => String(u.id) === String(id)) || {})._prevUsername : null;
+  await writePermStamp(username, _prevName);
+  users.forEach(u => { if (u && u._prevUsername) delete u._prevUsername; });
   await broadcastFullSync();
   renderUsersTable();
   closeModal('modal-user');
-  showToast(editingCurrentUser
-    ? 'Usuario guardado. Cierra sesión y vuelve a entrar para aplicar los cambios.'
-    : 'Usuario guardado y sincronizado. El usuario deberá cerrar sesión y volver a entrar para aplicar sus permisos.');
+  syncSessionFromUsers(false);
+  showToast('Usuario guardado. Sus permisos se aplican en su sesión en cuanto se sincronice.');
 }
 
 async function toggleUserActive(id) {
@@ -2204,6 +2488,7 @@ async function toggleUserActive(id) {
   }
   u.active = !(u.active !== false);
   u.updatedAt = Date.now();
+  await writePermStamp(u.username);
   await broadcastFullSync();
   renderUsersTable();
   showToast(`Usuario ${u.active ? 'activado' : 'desactivado'}`);
@@ -2226,6 +2511,7 @@ async function deleteUserAccount(id) {
   }
 
   if (confirm(`¿Eliminar permanentemente la cuenta de "${target?.name}"?`)) {
+    if (target) await writePermStamp(target.username);
     users = users.filter(u => Number(u.id) !== Number(id));
     markDeleted(deletedUsers, target ? target.id : id);
     await broadcastFullSync();
@@ -2508,6 +2794,13 @@ async function exportVentasMaterialExcel() {
 }
 
 function showSection(name) {
+  if (name === 'ventas' && !hasAnyPermission(['purchases.create','purchases.edit']) &&
+      hasAnyPermission(['vouchers.create','vouchers.edit'])) name = 'vale-manual';
+  if (!canAccessSection(name)) {
+    showToast('No tienes permiso para acceder a esta sección.', 'error'); return;
+  }
+  const notice = document.getElementById('no-permissions-notice');
+  if (notice) notice.remove();
   const sectionPermission = {
     dashboard:'dashboard.view', inventario:'inventory.view', 'vale-inventario':'inventory.view',
     'inv-fisico':'physical.view', ventas:'purchases.create', 'vale-manual':'vouchers.view',
@@ -2532,7 +2825,7 @@ function showSection(name) {
     if (!hasAnyPermission(sectionAlternatives[name])) {
       showToast('No tienes permiso para acceder a esta sección.', 'error'); return;
     }
-  } else if (name !== 'dashboard' && sectionPermission && !userHasPermission(sectionPermission)) {
+  } else if (!SECTION_ACCESS[name] && sectionPermission && !userHasPermission(sectionPermission)) {
     showToast('No tienes permiso para acceder a esta sección.', 'error'); return;
   }
 
@@ -2724,9 +3017,9 @@ function renderInventario() {
       }</td>
       <td>
         <div style="display:flex; gap:7px; flex-wrap:wrap;">
-          <button class="btn btn-entry btn-sm" data-permission="inventory.edit" onclick="openEntradaModal(${p.id})"><i class="fas fa-arrow-down"></i> Dar entrada</button>
+          <button class="btn btn-entry btn-sm" data-permission="inventory.receive|inventory.edit" onclick="openEntradaModal(${p.id})"><i class="fas fa-arrow-down"></i> Dar entrada</button>
           <button class="btn btn-outline btn-sm" data-permission="inventory.edit-or-delete" onclick="openProductModal(${p.id})">Gestionar</button>
-          <button class="btn ${p.bloqueado ? 'btn-success' : 'btn-warning'} btn-sm" data-permission="inventory.edit" onclick="toggleProductLock(${p.id})"><i class="fas ${p.bloqueado ? 'fa-lock-open' : 'fa-lock'}"></i> ${p.bloqueado ? 'Desbloquear' : 'Bloquear'}</button>
+          <button class="btn ${p.bloqueado ? 'btn-success' : 'btn-warning'} btn-sm" data-permission="inventory.lock" onclick="toggleProductLock(${p.id})"><i class="fas ${p.bloqueado ? 'fa-lock-open' : 'fa-lock'}"></i> ${p.bloqueado ? 'Desbloquear' : 'Bloquear'}</button>
         </div>
       </td>
     </tr>
@@ -2741,7 +3034,7 @@ function setIfPage(p) { ifPage = p; renderInvFisico(); }
 function refreshStock() { renderInventario(); showToast('Stock refrescado'); }
 
 function toggleProductLock(id) {
-  if (!requirePermission('inventory.edit')) return;
+  if (!requirePermission('inventory.lock', 'No tienes permiso para bloquear o desbloquear materiales.')) return;
   const p = products.find(x => String(x.id) === String(id));
   if (!p) { showToast('Producto no encontrado', 'error'); return; }
 
@@ -2855,7 +3148,7 @@ function saveProduct() {
 }
 
 function openEntradaModal(id) {
-  if (!requirePermission('inventory.edit')) return;
+  if (!hasAnyPermission(['inventory.receive','inventory.edit'])) { showToast('No tienes permiso para dar entrada a materiales.', 'error'); return; }
   const p = products.find(x => String(x.id) === String(id));
   if (!p) { showToast('Material no encontrado', 'error'); return; }
 
@@ -2884,7 +3177,7 @@ function updateEntradaPreview() {
 }
 
 function saveProductEntry() {
-  if (!requirePermission('inventory.edit')) return;
+  if (!hasAnyPermission(['inventory.receive','inventory.edit'])) { showToast('No tienes permiso para dar entrada a materiales.', 'error'); return; }
   const id = document.getElementById('entrada-prod-id').value;
   const p = products.find(x => String(x.id) === String(id));
   if (!p) { showToast('Material no encontrado', 'error'); return; }
@@ -3884,7 +4177,8 @@ function localHasUnsyncedChanges(remoteData) {
     });
   };
   return check(movimientos, remoteData.movimientos) || check(ventas, remoteData.ventas) ||
-    check(products, remoteData.products) || check(valesManuales, remoteData.valesManuales);
+    check(products, remoteData.products) || check(valesManuales, remoteData.valesManuales) ||
+    check(valesInventario, remoteData.valesInventario);
 }
 
 function ensureAllKardexBaselines() {
@@ -5415,6 +5709,7 @@ function updateF361BatchPreview() {
 }
 
 function openF361BatchModal() {
+  if (!requirePermission('folios.print', 'No tienes permiso para imprimir folios.')) return;
   sanitizeStoredData();
   setF361PeriodMode('day');
   // Si el reloj del equipo y las fechas de las ventas no coinciden (por
@@ -5543,7 +5838,7 @@ async function exportCurrentVentaF361() {
 }
 
 async function exportF361Batch() {
-  if (!requirePermission('reports.export')) return;
+  if (!requirePermission('folios.print', 'No tienes permiso para imprimir folios.')) return;
   const list=f361GetSelectedVentas();
   if(!list.length){
     const mode=document.getElementById('f361-period-mode')?.value || 'day';
@@ -6182,7 +6477,9 @@ async function deleteValeInventoryMaterial(id) {
     }
 
     valesInventario = valesInventario.filter(x => String(x.id) !== String(id));
+    markDeleted(deletedValesInventario, item.id);
     await idbSetMeta('valesInventario', valesInventario);
+    await idbSetMeta('deletedValesInventario', deletedValesInventario);
     // Persistir localmente antes de sincronizar para que un fallo de red no
     // revierta visualmente la eliminación en este equipo.
     await saveLocalData();
@@ -6444,7 +6741,8 @@ function importValeInventoryJSON(input) {
     try {
       const data = JSON.parse(e.target.result);
       if (!data || !Array.isArray(data.valesInventario)) throw new Error('Formato inválido');
-      const incoming = data.valesInventario.map(normalizeValeInventoryItem).filter(i => i.descripcion);
+      const incoming = data.valesInventario.map(normalizeValeInventoryItem).filter(i => i.descripcion)
+        .map(i => isTombstoned(deletedValesInventario, i) ? { ...i, id: Date.now() + Math.random(), updatedAt: Date.now() } : i);
       const map = new Map(valesInventario.map(i => [String(i.id), i]));
       incoming.forEach(i => map.set(String(i.id), i));
       valesInventario = Array.from(map.values());
@@ -7205,6 +7503,7 @@ async function performFullReset() {
   await idbSetMeta('deletedProducts', []);
   await idbSetMeta('deletedVentas', []);
   await idbSetMeta('deletedValesManuales', []);
+  await idbSetMeta('deletedValesInventario', []);
   await idbSetMeta('deletedMovimientos', []);
   await idbSetMeta('deletedUsers', []);
 
@@ -7743,7 +8042,7 @@ function showToast(m, t='success') { const el = document.getElementById('toast')
 function exportBackup() {
   if (!requirePermission('backup.export')) return;
 
-  const data = { products, ventas, valesManuales, valesInventario, movimientos, currentFolio, users, deletedProducts, deletedVentas, deletedValesManuales, deletedMovimientos, deletedUsers, system: 'COMPRA', timestamp: new Date().toISOString() };
+  const data = { products, ventas, valesManuales, valesInventario, movimientos, currentFolio, users, deletedProducts, deletedVentas, deletedValesManuales, deletedValesInventario, deletedMovimientos, deletedUsers, system: 'COMPRA', timestamp: new Date().toISOString() };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = `backup_compra_${todayISO()}.json`; link.click();
 }
@@ -7770,12 +8069,14 @@ function importBackup(input) {
       deletedProducts = Array.isArray(data.deletedProducts) ? data.deletedProducts : [];
       deletedVentas = Array.isArray(data.deletedVentas) ? data.deletedVentas : [];
       deletedValesManuales = Array.isArray(data.deletedValesManuales) ? data.deletedValesManuales : [];
+      deletedValesInventario = Array.isArray(data.deletedValesInventario) ? data.deletedValesInventario : [];
       deletedMovimientos = Array.isArray(data.deletedMovimientos) ? data.deletedMovimientos : [];
       deletedUsers = Array.isArray(data.deletedUsers) ? data.deletedUsers : [];
       sanitizeStoredData();
       products = applyTombstones(products, deletedProducts);
       ventas = applyTombstones(ventas, deletedVentas);
       valesManuales = applyTombstones(valesManuales, deletedValesManuales);
+      valesInventario = applyTombstones(valesInventario, deletedValesInventario);
       movimientos = applyTombstones(movimientos, deletedMovimientos);
       users = applyTombstones(users, deletedUsers);
       await idbClearAndPutAll('products', products);

@@ -191,7 +191,7 @@
     }
     if (limpiar) {
       products = []; ventas = []; movimientos = []; valesManuales = []; valesInventario = [];
-      deletedProducts = []; deletedVentas = []; deletedValesManuales = []; deletedMovimientos = []; deletedUsers = [];
+      deletedProducts = []; deletedVentas = []; deletedValesManuales = []; deletedMovimientos = []; deletedUsers = []; deletedValesInventario = [];
       users = DEFAULT_USERS.map(function (u) { return Object.assign({}, u); });
       currentFolio = 'F-001';
       try { indexedDB.deleteDatabase('CompraProDB_v2__ALM2'); } catch (e) {}

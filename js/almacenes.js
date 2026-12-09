@@ -143,6 +143,8 @@
   }
 
   function pushSharedFolio(force) {
+    // Sin permiso de folio, Firebase rechazaría la escritura: no se intenta.
+    if (typeof window.canWriteFolioCloud === 'function' && !window.canWriteFolioCloud()) return;
     var b = sharedBase();
     if (!b || !firebaseReady || !firebaseDB || readPendingManualFolio()) return;
     var st = {
@@ -1122,7 +1124,8 @@ function refreshCrossStoreHistoryView() {
       idbGetMeta('deletedProducts', []),
       idbGetMeta('deletedVentas', []),
       idbGetMeta('deletedValesManuales', []),
-      idbGetMeta('deletedMovimientos', [])
+      idbGetMeta('deletedMovimientos', []),
+      idbGetMeta('deletedValesInventario', [])
     ]);
     try { if (typeof idbSeedSig === 'function') { idbSeedSig('products', loaded[0]); idbSeedSig('ventas', loaded[1]); idbSeedSig('movimientos', loaded[2]); } } catch (e) {}
     products = loaded[0] || [];
@@ -1134,10 +1137,12 @@ function refreshCrossStoreHistoryView() {
     deletedVentas = Array.isArray(loaded[6]) ? loaded[6] : [];
     deletedValesManuales = Array.isArray(loaded[7]) ? loaded[7] : [];
     deletedMovimientos = Array.isArray(loaded[8]) ? loaded[8] : [];
+    deletedValesInventario = Array.isArray(loaded[9]) ? loaded[9] : [];
     try { sanitizeStoredData(); } catch (e) {}
     products = applyTombstones(products, deletedProducts);
     ventas = applyTombstones(ventas, deletedVentas);
     valesManuales = applyTombstones(valesManuales, deletedValesManuales);
+    valesInventario = applyTombstones(valesInventario, deletedValesInventario);
     movimientos = applyTombstones(movimientos, deletedMovimientos);
     try { syncMovimientoClientesFromVentas(); } catch (e) {}
     try { if (typeof reconcileStockWithKardex === 'function') reconcileStockWithKardex(); } catch (e) {}
