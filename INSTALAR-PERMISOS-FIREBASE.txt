@@ -1,0 +1,80 @@
+COMPRA · PERMISOS APLICADOS EN FIREBASE (08/12/2026)
+====================================================
+
+QUÉ CAMBIA
+Antes, los permisos solo se aplicaban en la pantalla: cualquier usuario con
+sesión podía escribir cualquier dato en Firebase, incluso la lista de usuarios
+(y darse permisos de administrador). Ahora Firebase revisa cada escritura:
+
+- Lista de usuarios ........ solo quien tenga "Gestionar usuarios" (y MASTER)
+- Compras .................. Registrar / Modificar / Eliminar compras
+- Inventario y movimientos . los permisos de inventario, entradas, inventario
+                             físico, Kardex y compras (las compras descuentan stock)
+- Vales .................... Crear / Modificar / Eliminar vales
+- Folio .................... quien registra compras, vales, entradas o "Modificar folios"
+- Proveedores .............. Gestionar proveedores
+- Órdenes de compra ........ permisos de compras
+- Stock mínimo y alertas ... Modificar stock mínimo
+- Entradas por remisión .... permisos de entradas
+- Datos de la empresa ...... Modificar datos de la empresa
+- Etiquetas ................ Imprimir etiquetas
+- Reemplazar o borrar toda la base: solo MASTER
+- Un usuario de solo consulta ya no puede escribir nada.
+- Se conservan las condiciones de licencia, sala y almacén que ya tenías.
+
+CAMBIOS DEL ADMINISTRADOR AL MOMENTO
+Al guardar, desactivar o borrar un usuario, la app cambia su "sello de permisos"
+en Firebase. Su sesión abierta deja de poder escribir y se renueva sola con los
+permisos nuevos (ruta nueva del servidor: /auth/refresh). Si fue desactivado,
+su sesión se cierra.
+
+ORDEN DE INSTALACIÓN (IMPORTANTE: respeta el orden)
+-------------------------------------------------
+1. SERVIDOR (Render, repositorio compra-pro-security)
+   - Reemplaza server.js, package.json y README.md, y agrega el archivo nuevo permisos.js.
+   - Espera a que Render termine de publicar.
+   - Abre https://compra-pro-security.onrender.com/health y verifica que diga
+     "permisos-firebase" en "stage".
+
+2. APP (GitHub, repositorio sistema-compras)
+   - Sube: index.html, sw.js, database.rules.json, este archivo,
+     js/app.js, js/almacenes.js y la carpeta tools (generar-reglas.py).
+
+3. TODOS LOS USUARIOS cierran sesión y vuelven a entrar (Ctrl+F5 antes).
+   El pase nuevo de Firebase ya trae sus permisos. Sin este paso, el paso 4
+   les impediría guardar.
+
+4. REGLAS DE FIREBASE (al final)
+   - Firebase Console → Realtime Database → pestaña "Reglas".
+   - Antes de pegar, copia las reglas actuales a un bloc de notas (respaldo).
+   - Pega el contenido completo de database.rules.json y pulsa "Publicar".
+   - Prueba: entra con un usuario de prueba de solo consulta e intenta
+     modificar algo; Firebase debe rechazarlo.
+
+SI ALGO FALLA
+- Pega de nuevo en "Reglas" el respaldo del paso 4 (o database.rules.licencias.json)
+  y pulsa "Publicar". Todo vuelve a funcionar como antes al instante.
+
+LÍMITES QUE SIGUEN
+- Leer: cualquier usuario con sesión puede LEER los datos de su sala, incluida
+  la lista de usuarios con las contraseñas cifradas. Separarlo requiere
+  reorganizar cómo se guarda la sala (otro proyecto).
+- Inventario y movimientos los pueden escribir varios permisos a la vez
+  (porque una compra, una entrada o un ajuste mueven el stock). Firebase no
+  distingue "qué tanto" cambió un material, solo si el usuario tiene alguno
+  de esos permisos.
+
+PRUEBAS REALIZADAS (simulador de reglas)
+- 30/30 casos: compras, solo consulta, usuarios, sala completa, reinicio, sello
+  viejo/nuevo, proveedores, stock mínimo, empresa, almacén 2, otra sala,
+  licencia inactiva y folio (avanzar sí, retroceder no).
+- Para cada uno de los 40 permisos por separado, lo que la app envía siempre
+  es aceptado por las reglas (la app nunca manda algo que Firebase vaya a rechazar).
+- Las reglas no se pudieron probar en Firebase real desde aquí: haz la prueba
+  del paso 4 con un usuario de prueba.
+
+PARA CAMBIAR LAS REGLAS EN EL FUTURO
+Edita tools/generar-reglas.py y ejecuta:
+  python3 tools/generar-reglas.py > database.rules.json
+Los permisos por parte de la base deben coincidir con DATA_WRITE_PERMISSIONS
+en js/app.js y los códigos con permisos.js del servidor.

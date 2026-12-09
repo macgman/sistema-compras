@@ -1,0 +1,58 @@
+COMPRA · REVISIÓN DE PERMISOS INDIVIDUALES (08/12/2026)
+=======================================================
+
+FALLAS CORREGIDAS
+1. Dashboard: aunque se desmarcara, el usuario lo seguía viendo. Ahora se respeta.
+2. Menú: Inventario Compras, Nueva Compra, Movimientos, Kardex, Imprimir folios,
+   Imprimir etiquetas y Ventas por Material aparecían siempre. Ahora cada opción
+   solo aparece si el usuario tiene el permiso. Los títulos del menú (Inventario,
+   Compras, Control…) se ocultan si no queda ninguna opción debajo.
+3. Imprimir etiquetas no tenía permiso: cualquiera podía usarlo.
+4. Imprimir folios se abría sin revisar permiso.
+5. Stock mínimo: cualquier usuario podía cambiar los mínimos y los destinatarios
+   de alertas. Ahora sin permiso se ven en modo consulta.
+6. Vales: un usuario con "Crear vales" pero sin "Registrar compras" no podía
+   llegar a la pantalla de vales. Ahora "Nueva Compra" lo lleva al vale.
+7. Los cambios no se aplicaban hasta cerrar sesión. Ahora, cuando el
+   administrador guarda permisos, rol o desactiva una cuenta, se aplica en la
+   sesión abierta de ese usuario en cuanto se sincroniza (con aviso).
+   Una cuenta desactivada se cierra sola.
+8. Datos de la empresa: se controlaban solo por rol. Ahora tienen permiso propio.
+9. Al entrar, cada usuario abre en la primera pantalla que sí puede usar (antes
+   siempre en Dashboard). Si no tiene ningún permiso, ve un aviso.
+10. La dirección (#/seccion) y la búsqueda Ctrl+K ya no muestran ni cambian el
+    título a secciones sin permiso.
+11. "Dar entrada" desde Inventario ahora acepta el permiso "Registrar entrada
+    por remisión" (antes pedía "Modificar materiales").
+
+PERMISOS NUEVOS
+- Inventario: Bloquear / desbloquear materiales
+- Inventario: Modificar stock mínimo y destinatarios de alertas
+- Compras: Gestionar proveedores
+- Reportes, folios y etiquetas: Consultar Ventas por Material
+- Reportes, folios y etiquetas: Imprimir folios (F-361)
+- Reportes, folios y etiquetas: Imprimir etiquetas
+- Usuarios y configuración: Modificar datos de la empresa
+
+NADIE PIERDE ACCESO
+Los usuarios guardados antes reciben los permisos nuevos según lo que ya podían
+hacer (por ejemplo, quien podía "Modificar materiales" recibe "Bloquear"; quien
+podía "Exportar reportes" recibe "Imprimir folios" y "Ventas por Material").
+Cuando el administrador abre y guarda a ese usuario, cuenta exactamente lo que
+quede marcado.
+
+ARCHIVOS TOCADOS
+js/app.js, js/modulos.js, js/etiquetas.js, js/empresa.js, js/capa-web.js,
+index.html (versiones de archivos), sw.js (caché nuevo).
+
+PRUEBAS
+- 22 pruebas automáticas de la lógica de permisos: todas correctas.
+- Menú real probado con 3 usuarios de prueba (almacenista, solo vales y un
+  capturista guardado antes del cambio).
+
+IMPORTANTE (SEGURIDAD)
+Estos permisos se aplican en la pantalla. Las reglas de Firebase actuales
+(database.rules.json) permiten leer y escribir a cualquier usuario que inició
+sesión, así que alguien con conocimientos técnicos podría saltarse la pantalla.
+Para bloquearlo también en el servidor, hay que pasar los permisos a las reglas
+de Firebase mediante el servidor de acceso.
