@@ -311,7 +311,9 @@
         formato: $('#emp-formato').value, titulo: $('#emp-titulo').value.trim() || 'NOTA DE VENTA', iva: $('#emp-iva').value, leyenda: $('#emp-leyenda').value.trim(), firmas: $('#emp-firmas').checked };
     };
     var muestra = function () {
-      var ult = (typeof ventas !== 'undefined' && ventas[0]) ? ventas[0] : null;
+      // La venta más reciente (la lista ya no se guarda en orden de captura).
+      var ult = null;
+      try { (typeof ventas !== 'undefined' && Array.isArray(ventas) ? ventas : []).forEach(function (v) { if (v && (!ult || (Number(v.updatedAt) || 0) > (Number(ult.updatedAt) || 0))) ult = v; }); } catch (e) {}
       return ult || { folio: 'F-000', fecha: new Date().toISOString().slice(0, 10), cliente: 'CLIENTE DE EJEMPLO', compra: 'CONTADO',
         items: [{ clave: 'A-001', descripcion: 'MATERIAL DE EJEMPLO', unidad: 'PIEZA', cantidad: 2, precio: 150 }, { clave: 'B-020', descripcion: 'OTRO MATERIAL', unidad: 'CAJA', cantidad: 1, precio: 89.5 }] };
     };

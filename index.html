@@ -3,14 +3,13 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>COMPRA v3.0.10 · M.C</title>
+<title>COMPRA v3.0.11 · M.C</title>
 <!-- Íconos: se cargan sin detener el arranque de la app -->
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" media="print" onload="this.media='all'">
 <noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"></noscript>
 <!-- Firebase Realtime Database para sincronización en tiempo real entre computadoras -->
 <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://compra-pro-888c9-default-rtdb.firebaseio.com" crossorigin>
-<link rel="preconnect" href="https://www.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://identitytoolkit.googleapis.com" crossorigin>
 <link rel="preconnect" href="https://securetoken.googleapis.com" crossorigin>
 <link rel="preconnect" href="https://compra-pro-security.onrender.com" crossorigin>
@@ -24,18 +23,6 @@
 <!-- Html5-QRCode para escaneo de codigos de barra y QR mediante camara -->
 <script async src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <link rel="stylesheet" href="css/app.css?v=20261112-historial-mes-master-switch-1">
-
-
-
-
-
-
-
-
-<meta name="description" content="COMPRA: sistema web de inventario, compras, kardex y reportes en tiempo real.">
-<meta name="theme-color" content="#0b2545">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231d4ed8'/%3E%3Cpath d='M16 26l16-8 16 8v18l-16 8-16-8z' fill='none' stroke='%23ecfdf5' stroke-width='4' stroke-linejoin='round'/%3E%3Cpath d='M16 26l16 8 16-8M32 34v18' stroke='%23ecfdf5' stroke-width='4' fill='none'/%3E%3C/svg%3E">
-
 
 <!-- ===== CAPA WEB (agregada; no modifica el código original) ===== -->
 <meta name="description" content="COMPRA · Sistema de inventario y compras en tiempo real">
@@ -55,7 +42,6 @@
 <div id="wr-pal"><div class="box"><input id="wr-pal-in" placeholder="Ir a una sección o ejecutar una acción…" autocomplete="off"><ul id="wr-pal-list"></ul><div class="hint">↑ ↓ navegar · Enter abrir · Esc cerrar</div></div></div>
 <noscript><p style="padding:20px;font-family:sans-serif">Esta aplicación necesita JavaScript activado.</p></noscript>
 
-
 <!-- BANNER MODO OFFLINE -->
 <div id="offline-banner">
   <div class="offline-dot"></div>
@@ -63,7 +49,6 @@
   <span>MODO OFFLINE — Guardado local activo • Sincronizará al volver el internet</span>
   <i class="fas fa-database"></i>
 </div>
-
 
 <!-- LOGIN MULTI-USUARIO -->
 <div id="login-overlay">
@@ -105,7 +90,7 @@
         <small><i class="fas fa-code" style="margin-right:4px;"></i>Creador y desarrollador de PROGRAMA COMPRA</small>
       </div>
     </div>
-    <div class="dev-footer-login">© 2026 PROGRAMA DE COMPRA · M.C. · Versión 3.0.10</div>
+    <div class="dev-footer-login">© 2026 PROGRAMA DE COMPRA · M.C. · Versión 3.0.11</div>
   </div>
 </div>
 
@@ -141,7 +126,7 @@
     </div>
     <div style="display:flex; align-items:center; justify-content:space-between; margin-top:2px;">
       <a onclick="logout()" style="display:flex; align-items:center; gap:6px; font-size:0.74rem; color:#a7f3d0; cursor:pointer; font-weight:700; padding:6px 8px; border-radius:8px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.06);" onmouseover="this.style.background='rgba(239,68,68,0.15)'; this.style.color='#fca5a5'" onmouseout="this.style.background='rgba(255,255,255,0.04)'; this.style.color='#a7f3d0'"><i class="fas fa-sign-out-alt"></i> Salir</a>
-      <span style="font-size:0.6rem; color:rgba(167,243,208,0.55); font-weight:700;">v3.0.10 • 2026</span>
+      <span style="font-size:0.6rem; color:rgba(167,243,208,0.55); font-weight:700;">v3.0.11 • 2026</span>
     </div>
     <div style="height:1px; background:linear-gradient(90deg, transparent, rgba(255,255,255,0.1), transparent); margin:10px 0 2px;"></div>
     <!-- ABAJO: Info desarrollador -->
@@ -157,7 +142,6 @@
     </div>
   </div>
 </div>
-
 
 <div class="sidebar-scrim no-print" id="sidebar-scrim" aria-hidden="true"></div>
 
@@ -903,7 +887,6 @@
   </div>
 </div>
 
-
 <!-- MODAL FOLIOS F-361: GUARDADO POR DÍA / MES -->
 <div class="modal-overlay" id="modal-folios-f361">
   <div class="modal report-modal" style="max-width:760px;">
@@ -984,15 +967,15 @@
 
 <div id="toast"></div>
 
-<script src="js/app.js?v=20261209-folios-1"></script>
-<script src="js/almacenes.js?v=20261209-folios-1"></script>
+<script src="js/app.js?v=20261212-sync-1"></script>
+<script src="js/almacenes.js?v=20261212-sync-1"></script>
 
-<script id="pro-ui-js" src="js/pro-ui.js?v=20261112-historial-mes-master-switch-1"></script>
+<script id="pro-ui-js" src="js/pro-ui.js?v=20261212-sync-1"></script>
 <script src="js/capa-web.js?v=20261208-permisos-1"></script>
 <script src="js/modulos.js?v=20261208-permisos-1"></script>
 <script src="js/etiquetas.js?v=20261208-permisos-1"></script>
 <script src="js/mejoras.js?v=20261208-azul-1"></script>
 <script src="js/licencia.js?v=20261209-borrados-1"></script>
-<script src="js/empresa.js?v=20261208-permisos-1"></script>
+<script src="js/empresa.js?v=20261212-sync-1"></script>
 </body>
 </html>

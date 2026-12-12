@@ -1222,6 +1222,10 @@ function refreshCrossStoreHistoryView() {
     movimientos = applyTombstones(movimientos, deletedMovimientos);
     try { syncMovimientoClientesFromVentas(); } catch (e) {}
     try { if (typeof reconcileStockWithKardex === 'function') reconcileStockWithKardex(); } catch (e) {}
+    // Cada almacén tiene sus propias versiones de registros: se reinicia el
+    // control y se espera la información de Firebase del almacén nuevo.
+    try { if (typeof window.resetVersionTracking === 'function') { window.resetVersionTracking(); window.recordLocalVersions(); } } catch (e) {}
+    try { if (typeof window.resetFirstCloudSync === 'function') window.resetFirstCloudSync(); } catch (e) {}
   }
 
   /* Cambia el almacén activo (solo cuentas con acceso a todos). */
@@ -1269,7 +1273,10 @@ function refreshCrossStoreHistoryView() {
       } finally {
         window.__almSwapping = false;
       }
-      if (opts.connect !== false && cloudRoomId) { try { await firebaseConnectRoom(); } catch (e) {} }
+      if (opts.connect !== false && cloudRoomId) {
+        try { if (typeof window.showCloudSyncGate === 'function') window.showCloudSyncGate(); } catch (e) {}
+        try { await firebaseConnectRoom(); } catch (e) {}
+      }
       if (typeof window.wrExtAttach === 'function') window.wrExtAttach();
       paintUI();
       altMovs = [];

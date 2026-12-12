@@ -912,6 +912,62 @@ function fbStable(v) {
   return JSON.stringify(v);
 }
 
+// =============================================================
+// REGISTROS CON CLAVE PROPIA EN FIREBASE
+// -------------------------------------------------------------
+// Antes cada lista (inventario, movimientos, ventas, vales y borrados) se
+// guardaba por POSICIÓN: 0, 1, 2… Si dos computadoras agregaban un registro
+// al mismo tiempo, ambos caían en la misma posición y uno BORRABA al otro en
+// Firebase. Así se perdían, por ejemplo, salidas que dejaban un material en
+// cero, y el Kardex volvía a mostrar la cantidad anterior.
+// Ahora cada registro se guarda con una clave propia (k + id), de modo que
+// dos computadoras nunca escriben en el mismo lugar. Las listas del formato
+// anterior se convierten solas la primera vez que se sincroniza.
+// (Usuarios se queda como lista porque también lo usa el servidor de acceso.)
+// =============================================================
+const KEYED_COLLECTIONS = new Set(['products', 'ventas', 'movimientos', 'valesManuales', 'valesInventario',
+  'deletedProducts', 'deletedVentas', 'deletedMovimientos', 'deletedValesManuales', 'deletedValesInventario']);
+function fbItemKey(id) { return 'k' + String(id).replace(/[.#$\[\]\/]/g, '_'); }
+function isKeyedNode(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const keys = Object.keys(v);
+  return keys.length > 0 && keys.every(k => k.charAt(0) === 'k');
+}
+function toKeyedObject(list) {
+  const o = {};
+  (Array.isArray(list) ? list : []).forEach(it => { if (it && it.id !== undefined && it.id !== null) o[fbItemKey(it.id)] = it; });
+  return o;
+}
+function tombstonesForCollection(k) {
+  switch (k) {
+    case 'products': return deletedProducts;
+    case 'ventas': return deletedVentas;
+    case 'movimientos': return deletedMovimientos;
+    case 'valesManuales': return deletedValesManuales;
+    case 'valesInventario': return deletedValesInventario;
+  }
+  return null;
+}
+// Copia del payload con las colecciones en formato de clave propia (para set()).
+function toKeyedPayload(clean) {
+  const out = { ...clean, data: { ...(clean.data || {}) } };
+  Object.keys(out.data).forEach(k => {
+    if (KEYED_COLLECTIONS.has(k) && Array.isArray(out.data[k])) {
+      const o = toKeyedObject(out.data[k]);
+      out.data[k] = Object.keys(o).length ? o : null;
+    }
+  });
+  return out;
+}
+// Toma la forma ORIGINAL de cada colección de Firebase (antes de convertirla a lista).
+function rawRemoteShape(remote) {
+  const d = remote && remote.data;
+  if (!d) return null;
+  const shape = {};
+  Object.keys(d).forEach(k => { shape[k] = d[k]; });
+  return { data: shape, folioState: remote.folioState, meta: remote.meta };
+}
+
 // Arma las rutas que cambiaron respecto a lo que ya tiene Firebase.
 // Devuelve {} si no hay nada que enviar.
 function buildFirebaseDelta(remote, clean) {
@@ -921,6 +977,28 @@ function buildFirebaseDelta(remote, clean) {
   Object.keys(ld).forEach(k => {
     const lv = ld[k];
     let rv = rd[k];
+    if (KEYED_COLLECTIONS.has(k) && Array.isArray(lv)) {
+      const localObj = toKeyedObject(lv);
+      if (rv === undefined || rv === null || isKeyedNode(rv)) {
+        const remoteObj = rv || {};
+        Object.keys(localObj).forEach(key => {
+          if (fbStable(localObj[key]) !== fbStable(remoteObj[key])) up['data/' + k + '/' + key] = localObj[key];
+        });
+        // Solo se quita de Firebase lo que este equipo SABE que fue borrado.
+        // Lo que no conoce (registros nuevos de otra computadora) nunca se toca.
+        const tomb = tombstonesForCollection(k);
+        if (tomb && tomb.length) {
+          Object.keys(remoteObj).forEach(key => {
+            const it = remoteObj[key];
+            if (!localObj[key] && it && isTombstoned(tomb, it)) up['data/' + k + '/' + key] = null;
+          });
+        }
+      } else {
+        // Formato anterior (lista por posición): se convierte una sola vez.
+        up['data/' + k] = Object.keys(localObj).length ? localObj : null;
+      }
+      return;
+    }
     if (Array.isArray(lv)) {
       // Lista con huecos o más larga en Firebase: se reemplaza completa.
       if (!Array.isArray(rv) || rv.length > lv.length) {
@@ -1016,37 +1094,173 @@ function applyTombstones(arr, tombstoneArr) {
   return arr.filter(item => !isTombstoned(tombstoneArr, item));
 }
 
+// Combina la copia local con la de Firebase. El resultado CONSERVA EL ORDEN
+// DE FIREBASE y deja al final solo lo que Firebase todavía no tiene. Antes el
+// orden era el local y, como Firebase guarda listas por posición (0, 1, 2…),
+// cada computadora escribía registros distintos en la misma posición y podía
+// borrar en la nube el cambio de otra (por ejemplo, una salida a cero).
 function mergeCollections(localArr, remoteArr) {
   if (!Array.isArray(remoteArr)) return Array.isArray(localArr) ? localArr : [];
-  const map = new Map();
+  const localMap = new Map();
   (Array.isArray(localArr) ? localArr : []).forEach(item => {
-    if (item && item.id !== undefined && item.id !== null) map.set(String(item.id), item);
+    if (item && item.id !== undefined && item.id !== null) localMap.set(String(item.id), item);
   });
+  const out = new Map();
   remoteArr.forEach(remoteItem => {
     if (!remoteItem || remoteItem.id === undefined || remoteItem.id === null) return;
     const key = String(remoteItem.id);
-    if (!map.has(key)) {
-      map.set(key, remoteItem);
-    } else {
-      const localItem = map.get(key);
-      const remoteTime = Number(remoteItem.updatedAt) || 0;
-      const localTime = Number(localItem.updatedAt) || 0;
-      if (remoteTime >= localTime) map.set(key, remoteItem);
+    const current = out.has(key) ? out.get(key) : localMap.get(key);
+    if (!current) { out.set(key, remoteItem); return; }
+    const remoteTime = Number(remoteItem.updatedAt) || 0;
+    const currentTime = Number(current.updatedAt) || 0;
+    out.set(key, remoteTime >= currentTime ? remoteItem : current);
+  });
+  localMap.forEach((item, key) => { if (!out.has(key)) out.set(key, item); });
+  return Array.from(out.values()).filter(item => !item._deleted);
+}
+
+// =============================================================
+// VERSIONES POR REGISTRO (relojes desfasados entre computadoras)
+// -------------------------------------------------------------
+// La regla "gana la modificación más reciente" comparaba la hora de cada
+// computadora. Si un equipo tenía la fecha/hora adelantada (o el reloj
+// atrasado), su copia vieja "ganaba" para siempre y un material puesto en
+// cero volvía a aparecer con la cantidad anterior.
+// Ahora, cuando un registro se modifica en este equipo, su versión queda
+// SIEMPRE por encima de la última versión conocida de ese registro, sin
+// importar la hora del reloj. Además se usa la hora del servidor de Firebase.
+// =============================================================
+let firebaseServerOffset = 0;
+function serverNow() { return Date.now() + (Number(firebaseServerOffset) || 0); }
+window.serverNow = serverNow;
+
+const SYNC_COLLECTIONS = ['products', 'ventas', 'movimientos', 'valesManuales', 'valesInventario', 'users'];
+const _verSeen = new Map();   // 'col|id' -> versión más alta vista (local o Firebase)
+const _verLocal = new Map();  // 'col|id' -> versión que tenía el registro en la última revisión
+function syncCollection(name) {
+  switch (name) {
+    case 'products': return products;
+    case 'ventas': return ventas;
+    case 'movimientos': return movimientos;
+    case 'valesManuales': return valesManuales;
+    case 'valesInventario': return valesInventario;
+    case 'users': return users;
+  }
+  return [];
+}
+// Sube la versión de lo que se modificó en este equipo desde la última revisión.
+function stampLocalEdits() {
+  const now = serverNow();
+  let bumped = 0;
+  SYNC_COLLECTIONS.forEach(col => {
+    const arr = syncCollection(col);
+    if (!Array.isArray(arr)) return;
+    for (let i = 0; i < arr.length; i++) {
+      const it = arr[i];
+      if (!it || it.id === undefined || it.id === null) continue;
+      const k = col + '|' + it.id;
+      const u = Number(it.updatedAt) || 0;
+      const recorded = _verLocal.get(k);
+      const seen = _verSeen.get(k) || 0;
+      if (recorded !== undefined && u !== recorded) {
+        let nu = u;
+        if (nu > now + 120000) nu = now;          // reloj de este equipo adelantado
+        if (nu <= seen) nu = seen + 1;            // siempre por encima de lo conocido
+        if (nu !== u) { it.updatedAt = nu; bumped++; }
+      }
+      const fin = Number(it.updatedAt) || 0;
+      _verLocal.set(k, fin);
+      if (fin > seen) _verSeen.set(k, fin);
     }
   });
-  return Array.from(map.values()).filter(item => !item._deleted);
+  if (bumped) console.info('[Sync] versiones ajustadas en ' + bumped + ' registro(s) modificados en este equipo');
+  return bumped;
+}
+// Anota las versiones que trae Firebase (sin modificar nada).
+function noteRemoteVersions(d) {
+  if (!d) return;
+  SYNC_COLLECTIONS.forEach(col => {
+    const arr = d[col];
+    if (!Array.isArray(arr)) return;
+    for (let i = 0; i < arr.length; i++) {
+      const it = arr[i];
+      if (!it || it.id === undefined || it.id === null) continue;
+      const k = col + '|' + it.id;
+      const u = Number(it.updatedAt) || 0;
+      if (u > (_verSeen.get(k) || 0)) _verSeen.set(k, u);
+    }
+  });
+}
+// Después de combinar, lo que hay en memoria es el punto de partida.
+function recordLocalVersions() {
+  SYNC_COLLECTIONS.forEach(col => {
+    const arr = syncCollection(col);
+    if (!Array.isArray(arr)) return;
+    for (let i = 0; i < arr.length; i++) {
+      const it = arr[i];
+      if (!it || it.id === undefined || it.id === null) continue;
+      const k = col + '|' + it.id;
+      const u = Number(it.updatedAt) || 0;
+      _verLocal.set(k, u);
+      if (u > (_verSeen.get(k) || 0)) _verSeen.set(k, u);
+    }
+  });
+}
+function resetVersionTracking() { _verSeen.clear(); _verLocal.clear(); }
+window.resetVersionTracking = resetVersionTracking;
+window.recordLocalVersions = recordLocalVersions;
+
+// Convierte {0:…,2:…} en lista (Firebase lo entrega así si hay huecos).
+function normalizeRemoteData(d) {
+  if (!d) return d;
+  ['products','ventas','movimientos','valesManuales','valesInventario','users',
+   'deletedProducts','deletedVentas','deletedValesManuales','deletedValesInventario','deletedMovimientos','deletedUsers'].forEach(k => {
+    if (d[k] && typeof d[k] === 'object' && !Array.isArray(d[k])) d[k] = Object.values(d[k]).filter(Boolean);
+  });
+  return d;
+}
+
+// ¿Firebase trae algo que este equipo todavía no tiene? (registro nuevo,
+// versión más nueva o un borrado). Sirve para no recalcular todo cuando
+// solo llega el eco de lo que este mismo equipo acaba de enviar.
+function remoteHasNews(remote) {
+  const d = remote && remote.data;
+  if (!d) return false;
+  for (const col of SYNC_COLLECTIONS) {
+    const arr = d[col];
+    if (!Array.isArray(arr)) continue;
+    for (let i = 0; i < arr.length; i++) {
+      const it = arr[i];
+      if (!it || it.id === undefined || it.id === null) continue;
+      const k = col + '|' + it.id;
+      if (!_verLocal.has(k)) {
+        // Registro que no está en memoria: es nuevo, salvo que ya esté borrado aquí.
+        const tomb = { products: deletedProducts, ventas: deletedVentas, movimientos: deletedMovimientos,
+          valesManuales: deletedValesManuales, valesInventario: deletedValesInventario, users: deletedUsers }[col];
+        if (!isTombstoned(tomb, it)) return true;
+        continue;
+      }
+      if ((Number(it.updatedAt) || 0) > (_verLocal.get(k) || 0)) return true;
+    }
+  }
+  const tombPairs = [[deletedProducts, d.deletedProducts], [deletedVentas, d.deletedVentas], [deletedMovimientos, d.deletedMovimientos],
+    [deletedValesManuales, d.deletedValesManuales], [deletedValesInventario, d.deletedValesInventario], [deletedUsers, d.deletedUsers]];
+  for (const [local, rem] of tombPairs) {
+    if (!Array.isArray(rem) || !rem.length) continue;
+    const known = new Set((Array.isArray(local) ? local : []).map(t => String(t && t.id)));
+    if (rem.some(t => t && !known.has(String(t.id)))) return true;
+  }
+  return false;
 }
 
 function mergeFirebaseState(remote) {
   if (!remote || !remote.data) return;
 
-  const d = remote.data;
-  // Firebase devuelve una lista como objeto {0:…,2:…} si tiene huecos; sin
-  // esto esa colección no se combinaba y se perdían cambios de otras PCs.
-  ['products','ventas','movimientos','valesManuales','valesInventario','users',
-   'deletedProducts','deletedVentas','deletedValesManuales','deletedValesInventario','deletedMovimientos','deletedUsers'].forEach(k => {
-    if (d[k] && typeof d[k] === 'object' && !Array.isArray(d[k])) d[k] = Object.values(d[k]).filter(Boolean);
-  });
+  const d = normalizeRemoteData(remote.data);
+  // 1) Lo que se modificó aquí queda con versión mayor a la conocida.
+  // 2) Se anotan las versiones de Firebase. 3) Se combina.
+  stampLocalEdits();
+  noteRemoteVersions(d);
 
   // Se usa el mismo motor de combinación que ya protege las modificaciones
   // locales y los borrados mediante updatedAt/tombstones.
@@ -1132,32 +1346,74 @@ function mergeFirebaseState(remote) {
   movimientos = applyTombstones(movimientos, deletedMovimientos);
   users = applyTombstones(users, deletedUsers);
   try { reconcileStockWithKardex(); } catch (e) { console.warn('Conciliación Kardex:', e); }
+  recordLocalVersions();
   try { syncSessionFromUsers(true); } catch (e) { console.warn('Permisos:', e); }
 }
 
 let _unsyncedPushTimer = null;
 
+function scheduleUnsyncedRepush(remoteData) {
+  if (_unsyncedPushTimer) return;
+  if (!localHasUnsyncedChanges(remoteData)) return;
+  _pendingCloudSync = true;
+  _unsyncedPushTimer = setTimeout(() => {
+    _unsyncedPushTimer = null;
+    broadcastFullSync(true, true).catch(() => {});
+  }, 1500);
+}
+// ¿Queda algo de este equipo sin llegar a Firebase?
+function hasUnsentLocalChanges() {
+  if (_pendingCloudSync || _bfsPromise) return true;
+  try { return !!(_lastRemoteSnapshot && _lastRemoteSnapshot.data && localHasUnsyncedChanges(_lastRemoteSnapshot.data)); } catch (e) { return false; }
+}
+window.compraHasUnsentChanges = hasUnsentLocalChanges;
+
+let _lastRemoteSnapshot = null;   // última copia completa recibida de Firebase
+let _firstCloudSyncDone = false;  // ya se recibió la información de Firebase en esta sesión
+let _firstCloudSyncWaiters = [];
+function markFirstCloudSync() {
+  if (_firstCloudSyncDone) return;
+  _firstCloudSyncDone = true;
+  const w = _firstCloudSyncWaiters; _firstCloudSyncWaiters = [];
+  w.forEach(fn => { try { fn(true); } catch (e) {} });
+  try { hideCloudSyncGate(); } catch (e) {}
+}
+function waitFirstCloudSync(ms) {
+  if (_firstCloudSyncDone) return Promise.resolve(true);
+  return new Promise(resolve => {
+    _firstCloudSyncWaiters.push(resolve);
+    setTimeout(() => resolve(false), ms || 15000);
+  });
+}
+window.waitFirstCloudSync = waitFirstCloudSync;
+
 async function applyFirebaseSnapshot(snapshotData, showMessage = false) {
   if (!snapshotData || !snapshotData.data) return;
+  normalizeRemoteData(snapshotData.data);
+  _lastRemoteSnapshot = snapshotData;
 
   const remoteWrite = Number(snapshotData.meta?.writtenAt) || 0;
-  if (snapshotData.meta?.clientId === firebaseClientId) {
-    firebaseLastRemoteWrite = Math.max(firebaseLastRemoteWrite, remoteWrite);
+  firebaseLastRemoteWrite = Math.max(firebaseLastRemoteWrite, remoteWrite);
+  // ANTES: si el último en escribir era este mismo equipo, o si la hora de la
+  // escritura era menor a la última vista, la copia de Firebase se IGNORABA.
+  // Con dos computadoras guardando casi al mismo tiempo, o con relojes
+  // distintos, este equipo se quedaba con datos viejos y luego los volvía a
+  // subir (la cantidad anterior "regresaba"). Ahora siempre se revisa si
+  // Firebase trae algo nuevo y, si es así, se combina.
+  const ownEcho = snapshotData.meta?.clientId === firebaseClientId;
+  if (ownEcho && !remoteHasNews(snapshotData)) {
+    markFirstCloudSync();
+    // Aunque sea el eco de lo propio, si en Firebase falta algo de este equipo
+    // (otra computadora escribió en la misma posición) se vuelve a enviar.
+    scheduleUnsyncedRepush(snapshotData.data);
     return;
   }
 
-  if (remoteWrite && remoteWrite < firebaseLastRemoteWrite) return;
-
-  firebaseLastRemoteWrite = Math.max(firebaseLastRemoteWrite, remoteWrite);
   mergeFirebaseState(snapshotData);
   await saveLocalData();
   refreshCurrentView();
-  if (!_unsyncedPushTimer && localHasUnsyncedChanges(snapshotData.data)) {
-    _unsyncedPushTimer = setTimeout(() => {
-      _unsyncedPushTimer = null;
-      broadcastFullSync(true, true).catch(() => {});
-    }, 2000);
-  }
+  markFirstCloudSync();
+  scheduleUnsyncedRepush(snapshotData.data);
 
   updateCloudBadge('online', 'En Línea: ' + cloudRoomId + ' · Firebase');
   if (showMessage) showToast('Datos sincronizados en vivo');
@@ -1209,28 +1465,43 @@ async function firebaseConnectRoomInner() {
     connectionInfoRef.off();
     connectionInfoRef.on('value', (snapshot) => {
       const connected = snapshot.val() === true;
+      const wasUp = firebaseConnectionIsUp;
       firebaseConnectionIsUp = connected;
       if (connected) {
         updateCloudBadge('online', 'En Línea: ' + cloudRoomId + ' · Firebase');
+        // Cambios que se guardaron sin conexión: se combinan con lo último de
+        // Firebase y se envían en cuanto la conexión es real.
+        if (!wasUp && _pendingCloudSync) setTimeout(() => broadcastFullSync(true, true).catch(() => {}), 1200);
       } else {
         updateCloudBadge('connecting', 'Conectando a Firebase...');
       }
     });
+    // Diferencia entre el reloj de este equipo y el del servidor de Firebase.
+    try {
+      const offRef = firebaseDB.ref('.info/serverTimeOffset');
+      offRef.off();
+      offRef.on('value', s => { const v = Number(s.val()); if (Number.isFinite(v)) firebaseServerOffset = v; });
+    } catch (_) {}
 
     firebaseRoomRef = firebaseDB.ref(roomPath);
     firebaseLastRemoteWrite = 0;
     firebaseListeningPath = roomPath;
     let firstSnapshot = true;
+    const listenerPath = roomPath;
 
     // Un solo listener entrega la lectura inicial y los cambios en vivo.
     // Antes además se esperaba un once('value') (segunda descarga completa) que
     // dejaba la app esperando indefinidamente si la conexión tardaba.
     firebaseRoomRef.on('value', async (snapshot) => {
+      // Un aviso que llega de un almacén que ya no está activo se descarta
+      // (si no, sus datos se mezclarían con los del almacén actual).
+      if (window.__almSwapping || firebaseListeningPath !== listenerPath) return;
       const isFirst = firstSnapshot;
       firstSnapshot = false;
       const remote = snapshot.val();
 
       if (!remote) {
+        markFirstCloudSync();
         updateCloudBadge('online', 'Sala activa · esperando equipo...');
         // Solo publica datos locales si esta computadora realmente tiene datos.
         // La conexión/cierre de otra computadora nunca modifica las opciones
@@ -1255,11 +1526,13 @@ async function firebaseConnectRoomInner() {
         const fv = document.getElementById('folio-val');
         if (fv) fv.textContent = currentFolio;
       }
+      if (window.__almSwapping || firebaseListeningPath !== listenerPath) return;
       await applyFirebaseSnapshot(remote, !isFirst);
     }, (error) => {
       // El listener queda cancelado por Firebase: se libera para poder
       // volver a registrarlo (por ejemplo, después de iniciar sesión).
       firebaseListeningPath = '';
+      try { hideCloudSyncGate(); } catch (_) {}
       console.error('Firebase Realtime Database:', error);
       let signedIn = true;
       try { signedIn = !!(firebase.auth && firebase.auth(firebaseApp).currentUser); } catch (_) {}
@@ -1401,8 +1674,13 @@ function scheduleSyncRetry(ms) {
   }, ms);
 }
 
+// Hay cambios de este equipo que todavía no llegan a Firebase.
+let _pendingCloudSync = false;
+window.compraHasPendingSync = () => _pendingCloudSync || !!_bfsPromise;
+
 async function broadcastFullSyncInner(fromFirebaseListener = false, localAlreadySaved = false) {
   sanitizeStoredData();
+  stampLocalEdits();
   if (!localAlreadySaved) await saveLocalData();
 
   // Sin una clave de sala, la operación es 100% local. No se inicializa
@@ -1419,16 +1697,35 @@ async function broadcastFullSyncInner(fromFirebaseListener = false, localAlready
     return;
   }
 
+  _pendingCloudSync = true;
   if (!firebaseRoomRef) {
     await firebaseConnectRoom();
   }
   if (!firebaseRoomRef) return;
 
+  // Se fija la sala de ESTE envío. Si a la mitad se cambia de almacén, el envío
+  // se cancela (antes podía escribir los datos de un almacén en el otro).
+  const roomRef = firebaseRoomRef;
+  const roomPath = firebaseListeningPath;
+  const sameRoom = () => !window.__almSwapping && firebaseRoomRef === roomRef && firebaseListeningPath === roomPath && !!roomPath;
+
+  // Sin conexión REAL no se escribe: el SDK guardaría la escritura en cola y la
+  // enviaría horas después, encima de lo que otras computadoras hicieron en ese
+  // tiempo (así regresaban cantidades viejas). Queda guardado en este equipo y
+  // se envía, ya combinado con lo último de Firebase, al volver la conexión.
+  if (!firebaseConnectionIsUp) {
+    updateCloudBadge('connecting', 'Sin conexión · cambios guardados en este equipo');
+    if (!fromFirebaseListener) showToast('Sin conexión con Firebase: el cambio quedó guardado en este equipo y se enviará al reconectar.', 'warning');
+    scheduleSyncRetry(10000);
+    return;
+  }
+
   try {
     // Antes de publicar, leemos el estado actual y lo fusionamos con el local.
     // Esto evita que una PC borre accidentalmente los cambios recientes de la otra.
     const tStart = Date.now();
-    const snapRes = await fbWithTimeout(firebaseRoomRef.once('value'), 8000);
+    const snapRes = await fbWithTimeout(roomRef.once('value'), 8000);
+    if (!sameRoom()) { scheduleSyncRetry(2500); return; }
     if (snapRes && snapRes.__timeout) {
       // Sin lectura previa NO se publica: se podrían pisar cambios de otra PC.
       // Los datos ya están guardados localmente; se reintenta solo.
@@ -1438,11 +1735,20 @@ async function broadcastFullSyncInner(fromFirebaseListener = false, localAlready
       return;
     }
     const remote = snapRes.val();
+    // Forma original (con claves) para calcular las diferencias; luego se
+    // convierte a listas para combinar.
+    const remoteRaw = rawRemoteShape(remote);
+    if (remote && remote.data) normalizeRemoteData(remote.data);
 
-    if (remote && remote.data && remote.meta?.clientId !== firebaseClientId) {
+    // SIEMPRE se combina con lo que hay en Firebase (antes se omitía si el
+    // último en escribir había sido este mismo equipo, y así se volvían a
+    // subir datos viejos encima de cambios de otra computadora).
+    if (remote && remote.data) {
       mergeFirebaseState(remote);
       await saveLocalData();
+      if (!sameRoom()) { scheduleSyncRetry(2500); return; }
     }
+    if (!firebaseConnectionIsUp) { scheduleSyncRetry(10000); return; }
 
     const payload = buildFirebasePayload();
     // Quita valores undefined/NaN (Firebase rechaza undefined y la sincronización fallaba).
@@ -1451,13 +1757,14 @@ async function broadcastFullSyncInner(fromFirebaseListener = false, localAlready
     // Envío por diferencias: solo los registros que cambiaron (antes se subía
     // la base completa, varios MB, en cada venta o movimiento).
     let delta = null;
-    try { delta = (remote && remote.data) ? buildFirebaseDelta(remote, cleanPayload) : null; } catch (e) { delta = null; }
+    try { delta = remoteRaw ? buildFirebaseDelta(remoteRaw, cleanPayload) : null; } catch (e) { console.warn('[Firebase] diferencias:', e); delta = null; }
+    const keyedPayload = toKeyedPayload(cleanPayload);
     // Sin diferencias calculables: MASTER (o quien crea una sala vacía con
     // permiso de usuarios) escribe la sala completa; los demás, solo sus partes.
     if (!delta && !isMasterUser() && !(!(remote && remote.data) && userHasPermission('users.manage'))) {
       delta = {};
-      Object.keys(cleanPayload.data || {}).forEach(k => { delta['data/' + k] = cleanPayload.data[k]; });
-      delta.folioState = cleanPayload.folioState;
+      Object.keys(keyedPayload.data || {}).forEach(k => { delta['data/' + k] = keyedPayload.data[k]; });
+      delta.folioState = keyedPayload.folioState;
     }
     if (delta) delta = filterCloudDeltaByPermission(delta);
     let sentJson = json;
@@ -1468,9 +1775,9 @@ async function broadcastFullSyncInner(fromFirebaseListener = false, localAlready
     } else if (delta) {
       delta.meta = cleanPayload.meta;
       sentJson = JSON.stringify(delta);
-      setPromise = firebaseRoomRef.update(delta);
+      setPromise = roomRef.update(delta);
     } else {
-      setPromise = firebaseRoomRef.set(cleanPayload);
+      setPromise = roomRef.set(keyedPayload);
     }
     if (setPromise) setPromise.catch(() => {});
     const setRes = setPromise ? await fbWithTimeout(setPromise, 12000) : null;
@@ -1485,8 +1792,10 @@ async function broadcastFullSyncInner(fromFirebaseListener = false, localAlready
       // La escritura queda en cola dentro del SDK y se enviará al recuperar la red.
       updateCloudBadge('connecting', 'Pendiente de enviar · sin respuesta de Firebase');
       if (!fromFirebaseListener) showToast('Firebase no respondió a tiempo; los datos se enviarán al recuperar la conexión.', 'warning');
+      scheduleSyncRetry(20000);
       return;
     }
+    _pendingCloudSync = false;
     if (_bfsRetryTimer) { clearTimeout(_bfsRetryTimer); _bfsRetryTimer = null; }
     if (!setPromise) console.info('[Firebase] sin cambios que enviar');
     updateCloudBadge('online', 'En Línea: ' + cloudRoomId + ' · Firebase');
@@ -1506,17 +1815,20 @@ async function broadcastFullSyncInner(fromFirebaseListener = false, localAlready
       updateCloudBadge('connecting', 'Actualizando tus permisos…');
       const renewed = await refreshAuthSession('escritura-rechazada');
       if (renewed) { scheduleSyncRetry(1500); return; }
+      _pendingCloudSync = false; // sin permiso no tiene caso reintentar en bucle
       showToast('Firebase rechazó el cambio: tu usuario no tiene permiso para guardarlo. Se quedó solo en este equipo.', 'error');
       updateCloudBadge('online', 'En Línea: ' + cloudRoomId + ' · Firebase');
       return;
     }
     updateCloudBadge('offline', 'Sin sincronización con Firebase');
     showToast('No se pudo sincronizar con Firebase; datos guardados localmente', 'warning');
+    scheduleSyncRetry(20000);
   }
 }
 
 async function saveLocalData() {
   if (window.__almSwapping) return; // ver broadcastFullSync: evita guardar datos de un almacén en la base del otro
+  try { stampLocalEdits(); } catch (e) { console.warn('[Sync] versiones:', e); }
   await Promise.all([
     idbSyncStore('products', products),
     idbSyncStore('ventas', ventas),
@@ -1535,6 +1847,102 @@ async function saveLocalData() {
   ]);
   localStorage.setItem(STORAGE_PREFIX + 'folio_updated_at', String(currentFolioUpdatedAt || 0));
 }
+
+// =============================================================
+// AL ENTRAR: PRIMERO LA INFORMACIÓN MÁS RECIENTE DE FIREBASE
+// -------------------------------------------------------------
+// Al iniciar sesión (sobre todo en otra computadora) la pantalla mostraba la
+// copia guardada en ESE equipo, que puede tener días de antigüedad, mientras
+// Firebase terminaba de cargar. Ahora se muestra un aviso y la información
+// queda lista con lo último que se subió (inventario, movimientos, ventas…).
+// =============================================================
+function showCloudSyncGate() {
+  if (_firstCloudSyncDone || !cloudRoomId || !currentUser) return;
+  // Sin internet no se espera nada: se trabaja de inmediato con la copia de
+  // este equipo y todo se envía al volver la conexión.
+  if (navigator.onLine === false) { showCloudSyncBanner('Sin internet · trabajando con la copia de este equipo; se enviará al reconectar'); return; }
+  let g = document.getElementById('cloud-sync-gate');
+  if (!g) {
+    g = document.createElement('div');
+    g.id = 'cloud-sync-gate';
+    g.setAttribute('role', 'status');
+    g.style.cssText = 'position:fixed;inset:0;z-index:99990;display:flex;align-items:center;justify-content:center;background:rgba(11,37,69,.55);backdrop-filter:blur(2px);font-family:inherit';
+    g.innerHTML = '<div style="background:#fff;color:#0f172a;border-radius:16px;padding:22px 26px;max-width:420px;width:calc(100% - 40px);box-shadow:0 20px 50px rgba(0,0,0,.3);text-align:center">' +
+      '<div class="wr-spin" style="margin:0 auto 12px"></div>' +
+      '<b style="font-size:1.02rem">Descargando la información más reciente…</b>' +
+      '<p style="margin:8px 0 0;font-size:.86rem;color:#475569">Inventario, movimientos, ventas y vales se actualizan con lo último que se guardó en cualquier computadora.</p>' +
+      '<p id="cloud-sync-gate-msg" style="margin:10px 0 0;font-size:.8rem;color:#b45309;min-height:1em"></p>' +
+      '<button id="cloud-sync-gate-skip" class="btn btn-outline btn-sm" style="display:none;margin-top:10px">Continuar con la copia de este equipo</button></div>';
+    document.body.appendChild(g);
+    g.querySelector('#cloud-sync-gate-skip').onclick = () => hideCloudSyncGate();
+  }
+  g.style.display = 'flex';
+  clearTimeout(showCloudSyncGate._t);
+  clearTimeout(showCloudSyncGate._t2);
+  showCloudSyncGate._t = setTimeout(() => {
+    if (_firstCloudSyncDone) return;
+    const btn = document.getElementById('cloud-sync-gate-skip');
+    if (btn) btn.style.display = 'inline-flex';
+  }, 2500);
+  // Nunca bloquea más de 5 segundos: si la red está lenta se deja trabajar y
+  // la actualización termina en segundo plano (aviso pequeño arriba).
+  showCloudSyncGate._t2 = setTimeout(() => {
+    if (_firstCloudSyncDone) return;
+    hideCloudSyncGate(true);
+    showCloudSyncBanner('Actualizando con lo último de Firebase… (conexión lenta)');
+  }, 5000);
+}
+function hideCloudSyncGate(keepBanner) {
+  clearTimeout(showCloudSyncGate._t);
+  clearTimeout(showCloudSyncGate._t2);
+  const g = document.getElementById('cloud-sync-gate');
+  if (g) g.style.display = 'none';
+  if (!keepBanner) {
+    const b = document.getElementById('cloud-sync-banner');
+    if (b) { const wasShown = b.style.display !== 'none'; b.style.display = 'none'; if (wasShown && _firstCloudSyncDone) { try { showToast('Información actualizada con lo último de Firebase'); } catch (e) {} } }
+  }
+}
+function showCloudSyncBanner(text) {
+  let b = document.getElementById('cloud-sync-banner');
+  if (!b) {
+    b = document.createElement('div');
+    b.id = 'cloud-sync-banner';
+    b.setAttribute('role', 'status');
+    b.style.cssText = 'position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:99980;background:#0b2545;color:#fff;padding:7px 14px;border-radius:999px;font-size:.8rem;font-weight:600;box-shadow:0 6px 18px rgba(0,0,0,.25);max-width:calc(100% - 24px);text-align:center';
+    document.body.appendChild(b);
+  }
+  b.textContent = text;
+  b.style.display = 'block';
+}
+// Al volver el internet, el aviso de "sin internet" se quita cuando llegan los datos.
+window.addEventListener('online', () => { if (!_firstCloudSyncDone) showCloudSyncBanner('Internet de vuelta · actualizando…'); });
+window.showCloudSyncGate = showCloudSyncGate;
+window.resetFirstCloudSync = function () { _firstCloudSyncDone = false; _lastRemoteSnapshot = null; };
+
+// Aviso si se intenta cerrar la página con cambios todavía sin enviar.
+window.addEventListener('beforeunload', (e) => {
+  if (!currentUser || !cloudRoomId || logoutInProgress) return;
+  // Sin conexión no se avisa: todo ya quedó guardado en este equipo y se
+  // enviará solo la próxima vez que se abra con internet.
+  if (!firebaseConnectionIsUp) return;
+  if (hasUnsentLocalChanges()) {
+    e.preventDefault();
+    e.returnValue = 'Hay cambios que todavía se están enviando a Firebase.';
+    return e.returnValue;
+  }
+});
+
+// Revisión de seguridad cada minuto: si este equipo tiene algo que Firebase
+// no tiene (por ejemplo, porque otra computadora escribió al mismo tiempo),
+// se vuelve a enviar.
+setInterval(() => {
+  try {
+    if (!currentUser || !cloudRoomId || !firebaseConnectionIsUp || _bfsPromise || window.__almSwapping) return;
+    if (hasUnsentLocalChanges()) {
+      broadcastFullSync(true, true).catch(() => {});
+    }
+  } catch (e) {}
+}, 60000);
 
 // =============================================================
 // MOTOR 3B: COMPATIBILIDAD CON EL CÓDIGO ANTERIOR
@@ -1780,9 +2188,17 @@ function todayISO() {
   return new Date(now.getTime() - offset * 60000).toISOString().slice(0, 10);
 }
 
+// Atajo: si el texto no tiene ninguna de las secuencias dañadas ni caracteres
+// de control, el resultado es el mismo con solo ajustar espacios. Antes cada
+// guardado revisaba 25 reemplazos en TODOS los textos de miles de registros.
+const _CORRUPT_HINT = /[\u00C3\u00C1\u00C2\u00E2\u00EF\uFFFD\x00-\x08\x0B\x0C\x0E-\x1F]/;
 function cleanCorruptedString(val) {
   if (val === null || val === undefined) return '';
   let str = String(val);
+  if (!_CORRUPT_HINT.test(str)) {
+    str = str.replace(/\s+/g, ' ').trim();
+    return /[^\x00-\x7F]/.test(str) ? str.normalize('NFC') : str;
+  }
   
   const replacements = [
     ['Ã¡', 'á'], ['Ã©', 'é'], ['Ã­', 'í'], ['Ã³', 'ó'], ['Ãº', 'ú'], ['Ã±', 'ñ'], ['Ã¼', 'ü'],
@@ -2014,6 +2430,10 @@ async function init() {
   movimientos = applyTombstones(movimientos, deletedMovimientos);
   users = applyTombstones(users, deletedUsers);
   syncMovimientoClientesFromVentas();
+  // Lo cargado de este equipo es el punto de partida para detectar qué se
+  // modifica después (ver "VERSIONES POR REGISTRO").
+  resetVersionTracking();
+  recordLocalVersions();
 
   document.getElementById('folio-val').textContent = currentFolio;
   document.getElementById('cloud-room-input').value = cloudRoomId;
@@ -2057,6 +2477,7 @@ async function init() {
   if (sess && ['master', 'admin', 'user', 'folio'].includes(sess.role)) {
     currentUser = sess;
     applyUserRole();
+    if (cloudRoomId) showCloudSyncGate();
   }
 }
 
@@ -2067,13 +2488,16 @@ function refreshCurrentView() {
     _stockDiffWarned = true;
     setTimeout(() => showToast(lastStockDifferences.length + ' material(es) con existencia distinta al Kardex. Revísalos en Kardex → Conciliación.', 'warning'), 800);
   }
+  const visible = (name) => document.getElementById('section-' + name)?.style.display === 'block';
   renderDashboard();
   renderInventario();
-  renderHistorialVentas();
-  if (document.getElementById('section-vale-manual')?.style.display === 'block') renderValeManualItems();
-  if (document.getElementById('section-vale-inventario')?.style.display === 'block') renderValeInventario();
-  renderMovimientos();
-  renderKardex();
+  // Las tablas pesadas solo se redibujan si están en pantalla; al abrir su
+  // sección se dibujan de nuevo con los datos al día.
+  if (visible('historial-ventas')) renderHistorialVentas();
+  if (visible('vale-manual')) renderValeManualItems();
+  if (visible('vale-inventario')) renderValeInventario();
+  if (visible('movimientos')) renderMovimientos();
+  if (visible('kardex')) renderKardex(); else { try { reconcileStockWithKardex(); } catch (e) {} }
   renderUsersTable();
   if (document.getElementById('section-ventas-material').style.display === 'block') {
     populateVentasMaterialSelect();
@@ -2260,7 +2684,10 @@ async function attemptLoginMulti() {
 
     sessionStorage.setItem(STORAGE_PREFIX + 'session', JSON.stringify(currentUser));
     applyUserRole();
-    if (cloudRoomId) { firebaseConnectRoom().catch(() => {}); }
+    if (cloudRoomId) {
+      showCloudSyncGate();
+      firebaseConnectRoom().catch(() => {});
+    }
     passEl.value = '';
     userEl.value = '';
     showToast(`Bienvenido/a, ${currentUser.name}`);
@@ -2315,6 +2742,21 @@ function applyUserRole() {
 async function logout(reason) {
   if (logoutInProgress) return;
   logoutInProgress = true;
+  // Antes de cerrar sesión se termina de enviar lo pendiente a Firebase. Antes
+  // la página se recargaba de inmediato y el último cambio (por ejemplo, poner
+  // un material en cero) se quedaba solo en esta computadora; en las demás
+  // seguía apareciendo la cantidad anterior.
+  try {
+    if (currentUser && cloudRoomId && firebaseConnectionIsUp) {
+      if (_bfsPromise) await fbWithTimeout(_bfsPromise.catch(() => {}), 10000);
+      // Un momento para recibir lo que otra computadora haya escrito encima.
+      await new Promise(r => setTimeout(r, 1200));
+      if (hasUnsentLocalChanges()) {
+        try { showToast('Terminando de enviar los últimos cambios…', 'warning'); } catch (_) {}
+        await fbWithTimeout(broadcastFullSync(true, false).catch(() => {}), 12000);
+      }
+    }
+  } catch (_) {}
   try {
     // Quita primero la sesión local para que la interfaz deje de considerar
     // autenticado al usuario, incluso si Firebase tarda en responder.
@@ -3273,10 +3715,18 @@ function applyInvFisico() {
     Object.keys(ifCounts).forEach(id => { 
       const p = products.find(x => x.id == id); 
       if (p) {
-        const diff = ifCounts[id] - p.cantidad;
-        if (diff !== 0) addMov(diff > 0 ? 'ENTRADA' : 'SALIDA', id, Math.abs(diff), "Inv. Fisico");
-        p.cantidad = ifCounts[id]; 
+        const before = Number(p.cantidad) || 0;
+        const counted = Number(ifCounts[id]) || 0;
+        // El ajuste se calcula contra el KARDEX (que es el que manda en la
+        // conciliación), no solo contra la existencia mostrada. Así Kardex e
+        // inventario quedan exactamente en el conteo físico y la cantidad
+        // anterior ya no puede regresar.
+        const kardexBefore = calculateKardexProductState(p.id).quantity;
+        const diff = Math.round((counted - kardexBefore) * 1000) / 1000;
+        p.cantidad = counted;
+        p.stockKardex = true;
         p.updatedAt = now;
+        if (Math.abs(diff) > 1e-9) addMov(diff > 0 ? 'ENTRADA' : 'SALIDA', p.id, Math.abs(diff), "Inv. Fisico", '', '', { stockBefore: before, kardexSource: 'INVENTARIO_FISICO' });
       }
     }); 
     ifCounts = {}; 
@@ -3916,9 +4366,28 @@ function renderMovimientos() {
   applyGranularPermissions();
 }
 
-function ensureKardexBaseline(product, stockOverride) {
+// Suma neta (entradas − salidas) de los movimientos de Kardex ya registrados.
+function kardexNetFor(productId) {
+  let net = 0;
+  const key = String(productId);
+  (Array.isArray(movimientos) ? movimientos : []).forEach(m => {
+    if (!m || m.kardexVersion !== 1 || String(m.productId) !== key) return;
+    const q = Math.abs(Number(m.qty) || 0);
+    const t = getMovementTypeLabel(m.type);
+    if (t === 'ENTRADA') net += q; else if (t === 'SALIDA') net -= q;
+  });
+  return net;
+}
+
+// El saldo inicial es la existencia ANTES de todos los movimientos del Kardex.
+// Si el material ya tiene movimientos (por ejemplo, llegaron de otra
+// computadora), se descuentan; antes se tomaba la existencia actual tal cual
+// y esos movimientos se contaban dos veces (la cantidad "revivía").
+function ensureKardexBaseline(product, stockOverride, netOverride) {
   if (!product || product.kardexOpeningQty !== undefined) return;
-  product.kardexOpeningQty = Math.max(0, Number(stockOverride !== undefined ? stockOverride : product.cantidad) || 0);
+  const stock = Number(stockOverride !== undefined ? stockOverride : product.cantidad) || 0;
+  const net = Number.isFinite(netOverride) ? netOverride : kardexNetFor(product.id);
+  product.kardexOpeningQty = Math.max(0, Math.round((stock - net) * 1000) / 1000);
   product.kardexOpeningCost = Math.max(0, Number(product.precio) || 0);
   product.kardexOpeningDate = todayISO();
   product.kardexBaselineNote = 'Saldo inicial al activar Kardex; costo tomado del campo Precio del inventario.';
@@ -3982,7 +4451,18 @@ function kardexCacheKey() {
 // Una sola pasada para TODOS los materiales, guardada en memoria mientras los
 // datos no cambien (antes se recalculaba todo en cada letra del buscador).
 function computeAllKardexStates(withRunning) {
-  products.forEach(p => { if (p) ensureKardexBaseline(p); });
+  const missing = products.filter(p => p && p.kardexOpeningQty === undefined);
+  if (missing.length) {
+    const nets = new Map();
+    (Array.isArray(movimientos) ? movimientos : []).forEach(m => {
+      if (!m || m.kardexVersion !== 1) return;
+      const k = String(m.productId);
+      const q = Math.abs(Number(m.qty) || 0);
+      const t = getMovementTypeLabel(m.type);
+      nets.set(k, (nets.get(k) || 0) + (t === 'ENTRADA' ? q : (t === 'SALIDA' ? -q : 0)));
+    });
+    missing.forEach(p => ensureKardexBaseline(p, undefined, nets.get(String(p.id)) || 0));
+  }
   const key = kardexCacheKey();
   if (_kardexCache.key === key && _kardexCache.states) return { states: _kardexCache.states, running: _kardexCache.running };
   const byProduct = new Map();
@@ -4137,6 +4617,10 @@ function kardexToggleConciliacion() {
 // stockKardex y el saldo inicial del Kardex nunca se pierden por una copia
 // vieja de otra computadora (sin saldo inicial se volvería a crear uno con la
 // existencia de ese momento y el Kardex quedaría descuadrado).
+// Si dos computadoras crearon un saldo inicial distinto para el mismo material,
+// todas se quedan con el MÁS ANTIGUO (el que existía antes de los movimientos).
+// Antes cada equipo conservaba el suyo y el Kardex daba cantidades distintas:
+// un material puesto en cero "revivía" con la existencia de otro saldo inicial.
 function mergeProducts(localArr, remoteArr) {
   const info = new Map();
   [localArr, remoteArr].forEach(arr => (Array.isArray(arr) ? arr : []).forEach(p => {
@@ -4144,8 +4628,12 @@ function mergeProducts(localArr, remoteArr) {
     const k = String(p.id);
     const cur = info.get(k) || {};
     if (p.stockKardex) cur.flag = true;
-    if (p.kardexOpeningQty !== undefined && cur.opening === undefined) {
-      cur.opening = { kardexOpeningQty: p.kardexOpeningQty, kardexOpeningCost: p.kardexOpeningCost, kardexOpeningDate: p.kardexOpeningDate, kardexBaselineNote: p.kardexBaselineNote };
+    if (p.kardexOpeningQty !== undefined) {
+      const t = Number(p.kardexUpdatedAt) || 0; // 0 = saldo de una versión anterior (el más viejo)
+      if (cur.opening === undefined || t < cur.openingT) {
+        cur.opening = { kardexOpeningQty: p.kardexOpeningQty, kardexOpeningCost: p.kardexOpeningCost, kardexOpeningDate: p.kardexOpeningDate, kardexBaselineNote: p.kardexBaselineNote, kardexUpdatedAt: p.kardexUpdatedAt };
+        cur.openingT = t;
+      }
     }
     info.set(k, cur);
   }));
@@ -4154,7 +4642,14 @@ function mergeProducts(localArr, remoteArr) {
     if (!extra) return p;
     let out = p;
     if (extra.flag && !p.stockKardex) out = { ...out, stockKardex: true };
-    if (out.kardexOpeningQty === undefined && extra.opening) out = { ...out, ...extra.opening };
+    if (extra.opening && (out.kardexOpeningQty === undefined ||
+        (Number(out.kardexUpdatedAt) || 0) !== extra.openingT ||
+        Number(out.kardexOpeningQty) !== Number(extra.opening.kardexOpeningQty))) {
+      const o = { ...extra.opening };
+      if (o.kardexUpdatedAt === undefined) o.kardexUpdatedAt = 0;
+      Object.keys(o).forEach(key => { if (o[key] === undefined) delete o[key]; });
+      out = { ...out, ...o };
+    }
     return out;
   });
 }
@@ -4176,16 +4671,23 @@ function localHasUnsyncedChanges(remoteData) {
       return (Number(l.updatedAt) || 0) > remoteMap.get(k);
     });
   };
+  const checkTomb = (localArr, remoteArr) => {
+    if (!Array.isArray(localArr) || !localArr.length) return false;
+    const rem = Array.isArray(remoteArr) ? remoteArr : (remoteArr && typeof remoteArr === 'object' ? Object.values(remoteArr) : []);
+    const known = new Set(rem.map(t => String(t && t.id)));
+    return localArr.some(t => t && !known.has(String(t.id)));
+  };
   return check(movimientos, remoteData.movimientos) || check(ventas, remoteData.ventas) ||
     check(products, remoteData.products) || check(valesManuales, remoteData.valesManuales) ||
-    check(valesInventario, remoteData.valesInventario);
+    check(valesInventario, remoteData.valesInventario) ||
+    checkTomb(deletedProducts, remoteData.deletedProducts) || checkTomb(deletedMovimientos, remoteData.deletedMovimientos) ||
+    checkTomb(deletedVentas, remoteData.deletedVentas) || checkTomb(deletedValesManuales, remoteData.deletedValesManuales) ||
+    checkTomb(deletedValesInventario, remoteData.deletedValesInventario);
 }
 
 function ensureAllKardexBaselines() {
-  let changed = false;
-  products.forEach(p => {
-    if (p && p.kardexOpeningQty === undefined) { ensureKardexBaseline(p); changed = true; }
-  });
+  const changed = products.some(p => p && p.kardexOpeningQty === undefined);
+  if (changed) computeAllKardexStates(false); // crea los saldos que falten (con los movimientos descontados)
   if (changed && !window.__kardexBaselineSaveQueued) {
     window.__kardexBaselineSaveQueued = true;
     setTimeout(async () => {
@@ -5559,7 +6061,7 @@ function buildF361LegacyExcel(v) {
   <h2>COMPRA Pro</h2>
   <h3>Mario Alberto Chable García</h3>
   <p>Lic. en Informática · Desarrollador de software</p>
-  <span class="dev-version">VERSIÓN 3.0.10 · 2026</span>
+  <span class="dev-version">VERSIÓN 3.0.11 · 2026</span>
   <div class="dev-feature-grid">
     <span>📦 Inventario</span>
     <span>🧾 Compras</span>
@@ -8084,6 +8586,10 @@ function importBackup(input) {
       valesInventario = applyTombstones(valesInventario, deletedValesInventario);
       movimientos = applyTombstones(movimientos, deletedMovimientos);
       users = applyTombstones(users, deletedUsers);
+      // Un respaldo NO cuenta como modificación nueva: si Firebase tiene una
+      // versión más reciente de un registro, se conserva la de Firebase (así
+      // un respaldo viejo no regresa cantidades anteriores).
+      recordLocalVersions();
       await idbClearAndPutAll('products', products);
       await idbClearAndPutAll('ventas', ventas);
       await idbClearAndPutAll('movimientos', movimientos);
