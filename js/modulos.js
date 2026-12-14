@@ -15,15 +15,44 @@ function lk(n){return 'wr-ext-'+room()+(almId()==='ALM1'?'':'-'+almId())+'-'+n}
 function load(){NAMES.forEach(function(n){try{ext[n]=JSON.parse(localStorage.getItem(lk(n))||'{}')||{}}catch(e){}})}
 function ref(n){return firebaseDB.ref(almId()==='ALM1'?'compraPro/ext/'+room()+'/'+n:'compraPro/almacenes/'+room()+'/'+almId()+'/ext/'+n)}
 var extFailAt=0,extToastAt=0;
+/* ---------- Envíos pendientes (sin internet) ----------
+   Antes, una entrada / orden / proveedor guardado sin conexión quedaba solo en
+   este equipo y el siguiente aviso de Firebase lo BORRABA de la lista. Ahora
+   queda en una cola guardada en el equipo, se sigue mostrando y se envía en
+   cuanto hay conexión (sin pisar una versión más nueva hecha en otra PC). */
+function xqKey(){return 'wr-ext-pend-'+room()+(almId()==='ALM1'?'':'-'+almId())}
+function xqLoad(){try{return JSON.parse(localStorage.getItem(xqKey())||'{}')||{}}catch(e){return{}}}
+function xqSave(o){try{if(Object.keys(o).length)localStorage.setItem(xqKey(),JSON.stringify(o));else localStorage.removeItem(xqKey())}catch(e){}}
+var xqSeq=0;function xqSet(n,id,c){var o=xqLoad(),t=Date.now()*1000+(xqSeq++%1000);o[n+'|'+id]={n:n,id:id,v:c,t:t};xqSave(o);return t}
+function xqDone(n,id,t){var o=xqLoad(),k=n+'|'+id;if(o[k]&&(!t||o[k].t===t)){delete o[k];xqSave(o)}}
+function xqOnline(){try{return !!(firebaseReady&&firebaseDB&&firebaseConnectionIsUp)}catch(e){return false}}
+function xqVer(x){return x&&typeof x==='object'?(Number(x.updatedAt)||Number(x.ts)||0):0}
+var xqBusy=false;
+function xqFlush(){if(xqBusy||!xqOnline()||!room())return;var o=xqLoad(),ks=Object.keys(o);if(!ks.length)return;xqBusy=true;
+  Promise.all(ks.map(function(k){var e=o[k];if(NAMES.indexOf(e.n)<0){xqDone(e.n,e.id,e.t);return null}
+    return ref(e.n).child(e.id).transaction(function(cur){
+      // Si otra computadora ya guardó una versión más nueva, se respeta la suya.
+      if(cur&&e.v&&xqVer(cur)>xqVer(e.v))return;return e.v;
+    }).then(function(){xqDone(e.n,e.id,e.t)}).catch(function(){})})).then(function(){xqBusy=false},function(){xqBusy=false})}
+function xqOverlay(n,obj){var o=xqLoad();Object.keys(o).forEach(function(k){var e=o[k];if(e.n!==n)return;if(e.v===null)delete obj[e.id];else obj[e.id]=e.v});return obj}
+setInterval(xqFlush,15000);
+window.addEventListener('online',function(){setTimeout(xqFlush,1500)});
 function listen(){if(on||!room())return;try{if(!firebaseReady||!firebaseDB)return}catch(e){return}
-  on=true;load();NAMES.forEach(function(n){ref(n).on('value',function(s){ext[n]=s.val()||{};try{localStorage.setItem(lk(n),JSON.stringify(ext[n]))}catch(e){}refresh()},function(){
+  on=true;load();setTimeout(xqFlush,800);NAMES.forEach(function(n){ref(n).on('value',function(s){ext[n]=xqOverlay(n,s.val()||{});try{localStorage.setItem(lk(n),JSON.stringify(ext[n]))}catch(e){}refresh();xqFlush()},function(){
     /* Firebase cancela el listener (p. ej. se registró antes de que Firebase Auth restaurara la sesión):
        se libera para reintentar solo; antes quedaba muerto hasta recargar la página. */
     on=false;extFailAt=Date.now();NAMES.forEach(function(x){try{ref(x).off()}catch(e){}});
     if(Date.now()-extToastAt>60000){extToastAt=Date.now();T('Sin permiso para leer '+n+'. Revisa las reglas de Firebase (database.rules.json). Se reintentará solo.','error')}})})}
 function put(n,id,v){var c=v===null?null:JSON.parse(JSON.stringify(v));if(c===null)delete ext[n][id];else ext[n][id]=c;
   try{localStorage.setItem(lk(n),JSON.stringify(ext[n]))}catch(e){}
-  try{if(firebaseReady&&firebaseDB)ref(n).child(id).set(c).catch(function(){T('No se pudo guardar en la nube (¿sin permiso o sin conexión?)','error')})}catch(e){}refresh()}
+  var t=xqSet(n,id,c);
+  // Con conexión se envía al instante; sin conexión queda en la cola.
+  if(xqOnline()){try{ref(n).child(id).set(c).then(function(){xqDone(n,id,t)},function(err){
+    var denied=/permission|denied/i.test(String(err&&(err.code||err.message)||''));
+    if(denied)xqDone(n,id,t);
+    T(denied?'Firebase rechazó el cambio: tu usuario no tiene permiso para guardarlo.':'No se pudo guardar en la nube; se reintentará solo.','error')})}catch(e){}}
+  else T('Sin conexión: guardado en este equipo; se enviará al reconectar.','warning');
+  refresh()}
 function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,6)}
 /* ---------- Secciones y menú ---------- */
 function mkSection(id,html){var c=$('#content');if(!c||$('#section-'+id))return;var d=document.createElement('div');d.id='section-'+id;d.className='section';d.style.display='none';d.innerHTML=html;c.appendChild(d)}
@@ -652,7 +681,6 @@ function pwModal(forced){
     }
   };
 }
-window.wrChangePw=function(){pwModal(false)};
 window.wrChangePw=function(){pwModal(false)};
 function rSec(){var s=$('#section-seguridad');var d=defaultUsers();
   s.innerHTML=card('<i class="fas fa-shield-halved" style="color:#059669"></i> Seguridad','Auditoría rápida y herramientas de cuentas. Solo visible para administradores.')+

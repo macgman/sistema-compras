@@ -252,5 +252,26 @@ var tb=document.createElement('button');tb.id='wr-top';tb.className='no-print';t
 window.addEventListener('scroll',function(){tb.style.display=window.scrollY>400?'block':'none'},{passive:true});
 applyPrefs();window.wrApplyPrefs=applyPrefs;
 buildTools();
-if('serviceWorker' in navigator&&/^https?:/.test(location.protocol))navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(function(r){try{r.update()}catch(e){}r.addEventListener('updatefound',function(){var w=r.installing;w&&w.addEventListener('statechange',function(){if(w.state==='installed'&&navigator.serviceWorker.controller)toast('Hay una nueva versión disponible: recarga con Ctrl+F5')})})}).catch(function(){});
+/* ---- Versión nueva: aviso con botón "Actualizar ahora" (sin Ctrl+F5) ----
+   Se revisa al abrir, cada 10 minutos y al volver a la ventana. En la pantalla
+   de inicio de sesión se actualiza sola; con sesión abierta se espera a que no
+   haya cambios pendientes de enviar y luego se recarga. */
+function sesionAbierta(){try{return !!(typeof currentUser!=='undefined'&&currentUser)}catch(e){return false}}
+function pendiente(){try{return typeof window.compraHasUnsentChanges==='function'&&window.compraHasUnsentChanges()}catch(e){return false}}
+var actualizando=false;
+function aplicarVersion(){if(actualizando)return;actualizando=true;var b=$('#wr-update-btn');if(b){b.disabled=true;b.innerHTML='<i class="fas fa-spinner fa-spin"></i> Enviando cambios…'}
+  var t0=Date.now();(function esperar(){if(pendiente()&&Date.now()-t0<15000){try{if(typeof broadcastFullSync==='function'&&!window.__updSync){window.__updSync=1;broadcastFullSync(true,true).catch(function(){})}}catch(e){}return setTimeout(esperar,500)}
+    try{sessionStorage.setItem('compra_v2_updated','1')}catch(e){}location.reload()})()}
+function avisoVersion(){if(!sesionAbierta())return aplicarVersion();if($('#wr-update'))return;
+  var d=document.createElement('div');d.id='wr-update';d.className='no-print';d.setAttribute('role','status');
+  d.style.cssText='position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:99985;background:#0b2545;color:#fff;padding:10px 12px 10px 16px;border-radius:14px;box-shadow:0 10px 28px rgba(0,0,0,.3);display:flex;gap:12px;align-items:center;font-size:.88rem;max-width:calc(100% - 24px)';
+  d.innerHTML='<i class="fas fa-rotate"></i><span>Hay una versión nueva de COMPRA.</span><button id="wr-update-btn" class="btn btn-primary btn-sm" style="white-space:nowrap">Actualizar ahora</button><button aria-label="Después" id="wr-update-x" style="background:none;border:0;color:#cbd5e1;font-size:1.1rem;cursor:pointer">&times;</button>';
+  document.body.appendChild(d);$('#wr-update-btn').onclick=aplicarVersion;$('#wr-update-x').onclick=function(){d.remove();setTimeout(avisoVersion,30*60000)}}
+try{if(sessionStorage.getItem('compra_v2_updated')){sessionStorage.removeItem('compra_v2_updated');setTimeout(function(){toast('COMPRA se actualizó a la versión más reciente')},1500)}}catch(e){}
+if('serviceWorker' in navigator&&/^https?:/.test(location.protocol))navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(function(r){
+  var revisar=function(){try{r.update()}catch(e){}};revisar();
+  setInterval(revisar,10*60000);document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible')revisar()});
+  var vigilar=function(w){w&&w.addEventListener('statechange',function(){if((w.state==='installed'||w.state==='activated')&&navigator.serviceWorker.controller)avisoVersion()})};
+  if(r.installing)vigilar(r.installing);
+  r.addEventListener('updatefound',function(){vigilar(r.installing)})}).catch(function(){});
 })();

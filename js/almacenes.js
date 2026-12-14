@@ -1220,11 +1220,13 @@ function refreshCrossStoreHistoryView() {
     valesManuales = applyTombstones(valesManuales, deletedValesManuales);
     valesInventario = applyTombstones(valesInventario, deletedValesInventario);
     movimientos = applyTombstones(movimientos, deletedMovimientos);
+    try { if (typeof window.compraReloadCorte === 'function') await window.compraReloadCorte(); } catch (e) {}
     try { syncMovimientoClientesFromVentas(); } catch (e) {}
     try { if (typeof reconcileStockWithKardex === 'function') reconcileStockWithKardex(); } catch (e) {}
     // Cada almacén tiene sus propias versiones de registros: se reinicia el
     // control y se espera la información de Firebase del almacén nuevo.
     try { if (typeof window.resetVersionTracking === 'function') { window.resetVersionTracking(); window.recordLocalVersions(); } } catch (e) {}
+    try { if (typeof window.resetSentJson === 'function') window.resetSentJson(); } catch (e) {}
     try { if (typeof window.resetFirstCloudSync === 'function') window.resetFirstCloudSync(); } catch (e) {}
   }
 
@@ -1256,6 +1258,7 @@ function refreshCrossStoreHistoryView() {
         }
       }
       try { if (firebaseRoomRef) firebaseRoomRef.off(); } catch (e) {}
+      try { if (typeof window.detachLiveChannel === 'function') window.detachLiveChannel(); } catch (e) {}
       firebaseRoomRef = null; firebaseListeningPath = '';
       if (typeof window.wrExtDetach === 'function') window.wrExtDetach();
       // Candado: mientras la memoria todavía tiene los datos del almacén anterior

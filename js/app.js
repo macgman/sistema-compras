@@ -450,7 +450,8 @@ function applyGranularPermissions() {
       'nav-historial-ventas': ['purchases.view','purchases.edit','purchases.delete','vouchers.view','vouchers.edit','vouchers.delete'],
       'nav-movimientos': ['movements.view','movements.edit'],
       'nav-kardex': ['kardex.view','kardex.adjust'],
-      'nav-entradas': ['inventory.receive','inventory.receipts.view','inventory.receipts.edit','inventory.receipts.delete']
+      'nav-entradas': ['inventory.receive','inventory.receipts.view','inventory.receipts.edit','inventory.receipts.delete'],
+      'nav-archivo': ['purchases.view','movements.view','vouchers.view','users.manage']
     }[el.id];
     const dp = el.dataset.permission || '';
     setVisible(el, navAccess ? hasAnyPermission(navAccess)
@@ -925,6 +926,12 @@ function fbStable(v) {
 // anterior se convierten solas la primera vez que se sincroniza.
 // (Usuarios se queda como lista porque también lo usa el servidor de acceso.)
 // =============================================================
+// Copia (JSON) de cada registro tal como quedó confirmado en Firebase.
+const _sentJson = new Map();
+let _sentJsonNext = new Map();
+function commitSentJson() { _sentJsonNext.forEach((v, k) => _sentJson.set(k, v)); _sentJsonNext = new Map(); }
+function resetSentJson() { _sentJson.clear(); _sentJsonNext = new Map(); }
+window.resetSentJson = resetSentJson;
 const KEYED_COLLECTIONS = new Set(['products', 'ventas', 'movimientos', 'valesManuales', 'valesInventario',
   'deletedProducts', 'deletedVentas', 'deletedMovimientos', 'deletedValesManuales', 'deletedValesInventario']);
 function fbItemKey(id) { return 'k' + String(id).replace(/[.#$\[\]\/]/g, '_'); }
@@ -982,7 +989,21 @@ function buildFirebaseDelta(remote, clean) {
       if (rv === undefined || rv === null || isKeyedNode(rv)) {
         const remoteObj = rv || {};
         Object.keys(localObj).forEach(key => {
-          if (fbStable(localObj[key]) !== fbStable(remoteObj[key])) up['data/' + k + '/' + key] = localObj[key];
+          const item = localObj[key];
+          const r = remoteObj[key];
+          // Atajo exacto: si el registro no cambió desde que se confirmó igual
+          // a Firebase y Firebase conserva esa misma versión, no se compara
+          // campo por campo (antes se comparaban miles de registros por envío).
+          const json = JSON.stringify(item);
+          const memo = k + '|' + key;
+          if (r && _sentJson.get(memo) === json && (Number(r.updatedAt) || 0) === (Number(item.updatedAt) || 0)) return;
+          if (fbStable(item) !== fbStable(r)) up['data/' + k + '/' + key] = item;
+          _sentJsonNext.set(memo, json);
+        });
+        // Lo anterior al cierre de año que una copia vieja haya vuelto a subir
+        // se quita de la sala (ya está en el archivo).
+        if (corteHasta) Object.keys(remoteObj).forEach(key => {
+          if (!localObj[key] && remoteObj[key] && isArchivedRecord(k, remoteObj[key])) up['data/' + k + '/' + key] = null;
         });
         // Solo se quita de Firebase lo que este equipo SABE que fue borrado.
         // Lo que no conoce (registros nuevos de otra computadora) nunca se toca.
@@ -1149,9 +1170,10 @@ function syncCollection(name) {
   return [];
 }
 // Sube la versión de lo que se modificó en este equipo desde la última revisión.
+let _dirtySinceSync = false;   // hay cambios de este equipo que aún no salen
 function stampLocalEdits() {
   const now = serverNow();
-  let bumped = 0;
+  let bumped = 0, changed = 0;
   SYNC_COLLECTIONS.forEach(col => {
     const arr = syncCollection(col);
     if (!Array.isArray(arr)) return;
@@ -1162,6 +1184,7 @@ function stampLocalEdits() {
       const u = Number(it.updatedAt) || 0;
       const recorded = _verLocal.get(k);
       const seen = _verSeen.get(k) || 0;
+      if (recorded === undefined || u !== recorded) { changed++; _liveDirty.add(k); }
       if (recorded !== undefined && u !== recorded) {
         let nu = u;
         if (nu > now + 120000) nu = now;          // reloj de este equipo adelantado
@@ -1174,6 +1197,7 @@ function stampLocalEdits() {
     }
   });
   if (bumped) console.info('[Sync] versiones ajustadas en ' + bumped + ' registro(s) modificados en este equipo');
+  if (changed) _dirtySinceSync = true;
   return bumped;
 }
 // Anota las versiones que trae Firebase (sin modificar nada).
@@ -1206,9 +1230,272 @@ function recordLocalVersions() {
     }
   });
 }
-function resetVersionTracking() { _verSeen.clear(); _verLocal.clear(); }
+function resetVersionTracking() { _verSeen.clear(); _verLocal.clear(); _dirtySinceSync = false; }
 window.resetVersionTracking = resetVersionTracking;
 window.recordLocalVersions = recordLocalVersions;
+
+// =============================================================
+// CANAL EN VIVO (registro por registro)
+// -------------------------------------------------------------
+// SUBIDA: al guardar, los registros que cambiaron se envían EN ESE INSTANTE,
+// solo ellos, sin leer ni comparar la sala completa (una sola escritura).
+// BAJADA: cada computadora escucha registro por registro; cuando otra guarda
+// algo llega SOLO ese registro y se muestra de inmediato, sin volver a
+// procesar miles de registros.
+// La sincronización completa sigue funcionando detrás como respaldo y
+// verificación (convierte formatos, recupera lo que falte, etc.).
+// =============================================================
+// =============================================================
+// CIERRE DE AÑO (archivo del historial)
+// -------------------------------------------------------------
+// Después de un cierre, lo anterior a la fecha de corte vive en el archivo
+// (fuera de la sala) y no se descarga al entrar. Cada material guarda como
+// saldo de apertura del Kardex su existencia y costo promedio al corte, así
+// que las existencias no cambian. Todas las computadoras ignoran lo archivado,
+// aunque una copia vieja intente volver a subirlo.
+// =============================================================
+let corteHasta = 0;       // fecha de corte (ms); 0 = sin cierre
+let corteInfo = null;
+function recordDateMs(col, it) {
+  if (!it) return 0;
+  if (col === 'movimientos') return kardexMovTime(it);
+  const f = String(it.fecha || '').trim();
+  const m = f.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime();
+  return Number(it.timestamp || it.createdAt) || 0;
+}
+function isArchivedRecord(col, it) {
+  if (!corteHasta || !it) return false;
+  if (col !== 'movimientos' && col !== 'ventas' && col !== 'valesManuales') return false;
+  const t = recordDateMs(col, it);
+  if (!(t > 0 && t < corteHasta)) return false;
+  // Lo capturado DESPUÉS del cierre (aunque tenga fecha del año cerrado) no
+  // está en el archivo: se queda en la sala y cuenta en el Kardex.
+  const hecho = Number(corteInfo && corteInfo.hechoEn) || 0;
+  return !hecho || (Number(it.updatedAt) || 0) <= hecho;
+}
+function applyCorteFilter() {
+  if (!corteHasta) return 0;
+  let n = 0;
+  const f = (col, arr) => (Array.isArray(arr) ? arr : []).filter(it => { const a = isArchivedRecord(col, it); if (a) n++; return !a; });
+  movimientos = f('movimientos', movimientos);
+  ventas = f('ventas', ventas);
+  valesManuales = f('valesManuales', valesManuales);
+  return n;
+}
+function setCorte(c, persist = true) {
+  const h = Number(c && c.hasta) || 0;
+  if (!h || h <= corteHasta) return false;
+  corteHasta = h;
+  corteInfo = { ...c };
+  applyCorteFilter();
+  if (persist) { try { idbSetMeta('corte', corteInfo); } catch (e) {} }
+  return true;
+}
+window.compraCorte = () => ({ hasta: corteHasta, info: corteInfo });
+// Cada almacén tiene su propio cierre (se vuelve a leer al cambiar de almacén).
+window.compraReloadCorte = async function () {
+  corteHasta = 0; corteInfo = null;
+  try { const c = await idbGetMeta('corte', null); if (c) setCorte(c, false); } catch (e) {}
+};
+window.compraSetCorte = setCorte;
+window.compraIsArchived = isArchivedRecord;
+window.compraRecordDateMs = recordDateMs;
+
+function cleanFirebaseValue(v) { return v === undefined ? null : JSON.parse(JSON.stringify(v)); }
+const LIVE_DATA = ['products', 'ventas', 'movimientos', 'valesManuales', 'valesInventario'];
+const LIVE_TOMBS = { products: 'deletedProducts', ventas: 'deletedVentas', movimientos: 'deletedMovimientos',
+  valesManuales: 'deletedValesManuales', valesInventario: 'deletedValesInventario' };
+const _liveDirty = new Set();        // 'col|id' modificados aquí y aún no enviados por el canal en vivo
+const _liveKeyed = new Set();        // colecciones que en Firebase ya usan clave propia
+const _liveTombSent = new Map();     // 'deletedX' -> Set de ids de borrados ya enviados/recibidos
+let _liveRefs = [];
+let _liveReady = false;              // se activa después de la primera descarga completa
+let _livePath = '';
+let _livePushing = false, _livePushAgain = false;
+let _liveFlushTimer = null;
+const _liveStats = { sent: 0, received: 0, lastSendMs: 0 };
+window.compraLiveStats = () => ({ ..._liveStats, ready: _liveReady, keyed: Array.from(_liveKeyed) });
+
+function liveTombArr(name) {
+  switch (name) {
+    case 'deletedProducts': return deletedProducts;
+    case 'deletedVentas': return deletedVentas;
+    case 'deletedMovimientos': return deletedMovimientos;
+    case 'deletedValesManuales': return deletedValesManuales;
+    case 'deletedValesInventario': return deletedValesInventario;
+  }
+  return [];
+}
+function liveSetCollection(col, arr) {
+  switch (col) {
+    case 'products': products = arr; break;
+    case 'ventas': ventas = arr; break;
+    case 'movimientos': movimientos = arr; break;
+    case 'valesManuales': valesManuales = arr; break;
+    case 'valesInventario': valesInventario = arr; break;
+  }
+}
+// Anota qué colecciones de Firebase ya tienen clave propia (solo ahí se usa el canal en vivo).
+function liveNoteKeyed(rawData) {
+  if (!rawData) return;
+  LIVE_DATA.concat(Object.values(LIVE_TOMBS)).forEach(col => {
+    const v = rawData[col];
+    if (v === undefined || v === null || isKeyedNode(v)) _liveKeyed.add(col); else _liveKeyed.delete(col);
+  });
+}
+// Los borrados que este equipo ya conoce no se vuelven a enviar.
+function liveNoteTombs() {
+  Object.values(LIVE_TOMBS).forEach(name => {
+    const set = new Set();
+    (liveTombArr(name) || []).forEach(t => { if (t && t.id !== undefined && t.id !== null) set.add(String(t.id)); });
+    _liveTombSent.set(name, set);
+  });
+}
+
+// ---------- SUBIDA ----------
+async function livePush() {
+  if (!_liveReady || !firebaseRoomRef || !firebaseConnectionIsUp || window.__almSwapping) return;
+  if (_livePushing) { _livePushAgain = true; return; }
+  const roomRef = firebaseRoomRef, roomPath = firebaseListeningPath;
+  const up = {};
+  const sentKeys = [];
+  // Registros modificados
+  if (_liveDirty.size && _liveDirty.size <= 400) {
+    const byCol = new Map();
+    _liveDirty.forEach(k => { const i = k.indexOf('|'); const col = k.slice(0, i); if (!byCol.has(col)) byCol.set(col, new Set()); byCol.get(col).add(k.slice(i + 1)); });
+    byCol.forEach((ids, col) => {
+      if (!LIVE_DATA.includes(col) || !_liveKeyed.has(col)) return;
+      const arr = syncCollection(col) || [];
+      for (let i = 0; i < arr.length && ids.size; i++) {
+        const it = arr[i];
+        if (!it || it.id === undefined || it.id === null || !ids.has(String(it.id))) continue;
+        ids.delete(String(it.id));
+        up['data/' + col + '/' + fbItemKey(it.id)] = cleanFirebaseValue(it);
+        sentKeys.push(col + '|' + it.id);
+      }
+    });
+  }
+  // Borrados nuevos
+  Object.entries(LIVE_TOMBS).forEach(([col, tname]) => {
+    if (!_liveKeyed.has(tname)) return;
+    const known = _liveTombSent.get(tname) || new Set();
+    (liveTombArr(tname) || []).forEach(t => {
+      if (!t || t.id === undefined || t.id === null || known.has(String(t.id))) return;
+      up['data/' + tname + '/' + fbItemKey(t.id)] = cleanFirebaseValue(t);
+      if (_liveKeyed.has(col)) up['data/' + col + '/' + fbItemKey(t.id)] = null;
+      sentKeys.push('#' + tname + '|' + t.id);
+    });
+  });
+  if (!Object.keys(up).length) return;
+  const filtered = filterCloudDeltaByPermission(up);
+  if (!Object.keys(filtered).length) return;
+  filtered.meta = { clientId: firebaseClientId, writtenAt: serverNow(), source: 'firebase' };
+  _livePushing = true;
+  const t0 = performance.now();
+  try {
+    const res = await fbWithTimeout(roomRef.update(filtered), 10000);
+    if (res && res.__timeout) { _pendingCloudSync = true; return; }
+    if (firebaseRoomRef !== roomRef || firebaseListeningPath !== roomPath) return;
+    sentKeys.forEach(k => {
+      if (k.charAt(0) === '#') { const i = k.indexOf('|'); const t = k.slice(1, i); if (!_liveTombSent.has(t)) _liveTombSent.set(t, new Set()); _liveTombSent.get(t).add(k.slice(i + 1)); }
+      else _liveDirty.delete(k);
+    });
+    _liveStats.sent += sentKeys.length;
+    _liveStats.lastSendMs = Math.round(performance.now() - t0);
+    if (!_liveDirty.size) updateCloudBadge('online', 'En Línea: ' + cloudRoomId + ' · enviado al instante');
+  } catch (e) {
+    // Sin permiso o error: lo resuelve la sincronización completa.
+    console.warn('[En vivo] envío:', e && (e.code || e.message));
+  } finally {
+    _livePushing = false;
+    if (_livePushAgain) { _livePushAgain = false; setTimeout(() => livePush(), 0); }
+  }
+}
+window.livePush = livePush;
+
+// ---------- BAJADA ----------
+function liveSchedulePaint() {
+  if (_liveFlushTimer) return;
+  _liveFlushTimer = setTimeout(async () => {
+    _liveFlushTimer = null;
+    // Primero en pantalla; después se guarda la copia en el equipo.
+    try { reconcileStockWithKardex(); } catch (e) {}
+    try { refreshCurrentView(); } catch (e) {}
+    try { await saveLocalData(); } catch (e) {}
+  }, 30);
+}
+function liveApplyItem(col, item) {
+  if (!_liveReady || window.__almSwapping || firebaseListeningPath !== _livePath) return;
+  if (!item || typeof item !== 'object' || item.id === undefined || item.id === null) return;
+  const tname = LIVE_TOMBS[col];
+  if (isTombstoned(liveTombArr(tname), item)) return;
+  if (isArchivedRecord(col, item)) return;
+  const arr = syncCollection(col) || [];
+  const key = String(item.id);
+  let idx = -1;
+  for (let i = arr.length - 1; i >= 0; i--) { const x = arr[i]; if (x && String(x.id) === key) { idx = i; break; } }
+  const k = col + '|' + key;
+  const ru = Number(item.updatedAt) || 0;
+  if (idx < 0) {
+    arr.push(col === 'products' ? mergeProducts([], [item])[0] : item);
+  } else {
+    const lu = Number(arr[idx].updatedAt) || 0;
+    if (ru < lu) { _liveDirty.add(k); setTimeout(() => livePush(), 50); return; } // la de aquí es más nueva
+    if (ru === lu) return;                                                         // misma versión (eco)
+    arr[idx] = col === 'products' ? mergeProducts([arr[idx]], [item])[0] : item;
+  }
+  _liveDirty.delete(k);
+  _verLocal.set(k, ru);
+  if (ru > (_verSeen.get(k) || 0)) _verSeen.set(k, ru);
+  _liveStats.received++;
+  liveSchedulePaint();
+}
+function liveApplyTomb(tname, t) {
+  if (!_liveReady || window.__almSwapping || firebaseListeningPath !== _livePath) return;
+  if (!t || t.id === undefined || t.id === null) return;
+  const list = liveTombArr(tname);
+  if (!(_liveTombSent.get(tname) || new Set()).has(String(t.id))) {
+    if (!_liveTombSent.has(tname)) _liveTombSent.set(tname, new Set());
+    _liveTombSent.get(tname).add(String(t.id));
+  }
+  if (list.some(x => x && String(x.id) === String(t.id))) return;
+  list.push(t);
+  const col = Object.keys(LIVE_TOMBS).find(c => LIVE_TOMBS[c] === tname);
+  if (col) liveSetCollection(col, applyTombstones(syncCollection(col), list));
+  _liveStats.received++;
+  liveSchedulePaint();
+}
+function detachLiveChannel() {
+  _liveRefs.forEach(r => { try { r.off(); } catch (e) {} });
+  _liveRefs = [];
+  _liveReady = false;
+  _livePath = '';
+  _liveKeyed.clear();
+}
+window.detachLiveChannel = detachLiveChannel;
+function attachLiveChannel(roomPath) {
+  detachLiveChannel();
+  _livePath = roomPath;
+  LIVE_DATA.forEach(col => {
+    const r = firebaseDB.ref(roomPath + '/data/' + col);
+    const h = s => liveApplyItem(col, s.val());
+    r.on('child_added', h, () => {});
+    r.on('child_changed', h, () => {});
+    _liveRefs.push(r);
+  });
+  Object.values(LIVE_TOMBS).forEach(tname => {
+    const r = firebaseDB.ref(roomPath + '/data/' + tname);
+    r.on('child_added', s => liveApplyTomb(tname, s.val()), () => {});
+    _liveRefs.push(r);
+  });
+  const rc = firebaseDB.ref(roomPath + '/data/corte');
+  rc.on('value', s => {
+    if (window.__almSwapping || firebaseListeningPath !== _livePath) return;
+    if (setCorte(s.val())) liveSchedulePaint();
+  }, () => {});
+  _liveRefs.push(rc);
+}
 
 // Convierte {0:…,2:…} en lista (Firebase lo entrega así si hay huecos).
 function normalizeRemoteData(d) {
@@ -1257,6 +1544,7 @@ function mergeFirebaseState(remote) {
   if (!remote || !remote.data) return;
 
   const d = normalizeRemoteData(remote.data);
+  if (d.corte) setCorte(d.corte);
   // 1) Lo que se modificó aquí queda con versión mayor a la conocida.
   // 2) Se anotan las versiones de Firebase. 3) Se combina.
   stampLocalEdits();
@@ -1345,6 +1633,7 @@ function mergeFirebaseState(remote) {
   valesInventario = applyTombstones(valesInventario, deletedValesInventario);
   movimientos = applyTombstones(movimientos, deletedMovimientos);
   users = applyTombstones(users, deletedUsers);
+  applyCorteFilter();
   try { reconcileStockWithKardex(); } catch (e) { console.warn('Conciliación Kardex:', e); }
   recordLocalVersions();
   try { syncSessionFromUsers(true); } catch (e) { console.warn('Permisos:', e); }
@@ -1387,7 +1676,7 @@ function waitFirstCloudSync(ms) {
 }
 window.waitFirstCloudSync = waitFirstCloudSync;
 
-async function applyFirebaseSnapshot(snapshotData, showMessage = false) {
+async function applyFirebaseSnapshot(snapshotData, showMessage = false, forceMerge = false) {
   if (!snapshotData || !snapshotData.data) return;
   normalizeRemoteData(snapshotData.data);
   _lastRemoteSnapshot = snapshotData;
@@ -1400,8 +1689,8 @@ async function applyFirebaseSnapshot(snapshotData, showMessage = false) {
   // distintos, este equipo se quedaba con datos viejos y luego los volvía a
   // subir (la cantidad anterior "regresaba"). Ahora siempre se revisa si
   // Firebase trae algo nuevo y, si es así, se combina.
-  const ownEcho = snapshotData.meta?.clientId === firebaseClientId;
-  if (ownEcho && !remoteHasNews(snapshotData)) {
+  // Lo que ya llegó por el canal en vivo no se vuelve a procesar completo.
+  if (!forceMerge && !remoteHasNews(snapshotData)) {
     markFirstCloudSync();
     // Aunque sea el eco de lo propio, si en Firebase falta algo de este equipo
     // (otra computadora escribió en la misma posición) se vuelve a enviar.
@@ -1457,6 +1746,7 @@ async function firebaseConnectRoomInner() {
     if (firebaseRoomRef) {
       try { firebaseRoomRef.off(); } catch (_) {}
     }
+    detachLiveChannel();
     firebaseListeningPath = '';
 
     // El nodo .info/connected indica la conexión REAL del navegador
@@ -1492,16 +1782,17 @@ async function firebaseConnectRoomInner() {
     // Un solo listener entrega la lectura inicial y los cambios en vivo.
     // Antes además se esperaba un once('value') (segunda descarga completa) que
     // dejaba la app esperando indefinidamente si la conexión tardaba.
-    firebaseRoomRef.on('value', async (snapshot) => {
-      // Un aviso que llega de un almacén que ya no está activo se descarta
-      // (si no, sus datos se mezclarían con los del almacén actual).
+    // El aviso de la sala COMPLETA es solo verificación: lo inmediato ya llegó
+    // por el canal en vivo. Por eso se procesa un momento después (y si llegan
+    // varios seguidos, solo el último), para no retrasar lo que se ve en pantalla.
+    let latestRoomSnap = null, roomSnapTimer = null;
+    const processRoomSnapshot = async (snapshot, isFirst) => {
       if (window.__almSwapping || firebaseListeningPath !== listenerPath) return;
-      const isFirst = firstSnapshot;
-      firstSnapshot = false;
       const remote = snapshot.val();
 
       if (!remote) {
         markFirstCloudSync();
+        liveNoteKeyed({}); liveNoteTombs(); _liveReady = true;
         updateCloudBadge('online', 'Sala activa · esperando equipo...');
         // Solo publica datos locales si esta computadora realmente tiene datos.
         // La conexión/cierre de otra computadora nunca modifica las opciones
@@ -1527,11 +1818,31 @@ async function firebaseConnectRoomInner() {
         if (fv) fv.textContent = currentFolio;
       }
       if (window.__almSwapping || firebaseListeningPath !== listenerPath) return;
-      await applyFirebaseSnapshot(remote, !isFirst);
+      liveNoteKeyed(remote.data);
+      await applyFirebaseSnapshot(remote, !isFirst, isFirst);
+      if (!_liveReady && firebaseListeningPath === listenerPath) { liveNoteTombs(); _liveReady = true; livePush(); }
+    };
+    firebaseRoomRef.on('value', (snapshot) => {
+      // Un aviso que llega de un almacén que ya no está activo se descarta
+      // (si no, sus datos se mezclarían con los del almacén actual).
+      if (window.__almSwapping || firebaseListeningPath !== listenerPath) return;
+      if (firstSnapshot || !_liveReady) {
+        firstSnapshot = false;
+        processRoomSnapshot(snapshot, true);
+        return;
+      }
+      latestRoomSnap = snapshot;
+      if (roomSnapTimer) return;
+      roomSnapTimer = setTimeout(() => {
+        roomSnapTimer = null;
+        const snap = latestRoomSnap; latestRoomSnap = null;
+        if (snap) processRoomSnapshot(snap, false);
+      }, 400);
     }, (error) => {
       // El listener queda cancelado por Firebase: se libera para poder
       // volver a registrarlo (por ejemplo, después de iniciar sesión).
       firebaseListeningPath = '';
+      detachLiveChannel();
       try { hideCloudSyncGate(); } catch (_) {}
       console.error('Firebase Realtime Database:', error);
       let signedIn = true;
@@ -1547,9 +1858,11 @@ async function firebaseConnectRoomInner() {
       }
     });
 
+    attachLiveChannel(roomPath);
     return true;
   } catch (e) {
     firebaseListeningPath = '';
+    detachLiveChannel();
     console.error('No se pudo conectar a Firebase:', e);
     updateCloudBadge('offline', 'Error de conexión a Firebase');
     showToast('No se pudo conectar con Firebase. Verifica Internet y la configuración de Realtime Database.', 'error');
@@ -1681,6 +1994,7 @@ window.compraHasPendingSync = () => _pendingCloudSync || !!_bfsPromise;
 async function broadcastFullSyncInner(fromFirebaseListener = false, localAlreadySaved = false) {
   sanitizeStoredData();
   stampLocalEdits();
+  _dirtySinceSync = false;
   if (!localAlreadySaved) await saveLocalData();
 
   // Sin una clave de sala, la operación es 100% local. No se inicializa
@@ -1743,7 +2057,9 @@ async function broadcastFullSyncInner(fromFirebaseListener = false, localAlready
     // SIEMPRE se combina con lo que hay en Firebase (antes se omitía si el
     // último en escribir había sido este mismo equipo, y así se volvían a
     // subir datos viejos encima de cambios de otra computadora).
-    if (remote && remote.data) {
+    // (Si Firebase no trae nada que este equipo no tenga, no hace falta
+    // volver a combinar todo: el envío sale más rápido.)
+    if (remote && remote.data && remoteHasNews(remote)) {
       mergeFirebaseState(remote);
       await saveLocalData();
       if (!sameRoom()) { scheduleSyncRetry(2500); return; }
@@ -1757,6 +2073,7 @@ async function broadcastFullSyncInner(fromFirebaseListener = false, localAlready
     // Envío por diferencias: solo los registros que cambiaron (antes se subía
     // la base completa, varios MB, en cada venta o movimiento).
     let delta = null;
+    _sentJsonNext = new Map();
     try { delta = remoteRaw ? buildFirebaseDelta(remoteRaw, cleanPayload) : null; } catch (e) { console.warn('[Firebase] diferencias:', e); delta = null; }
     const keyedPayload = toKeyedPayload(cleanPayload);
     // Sin diferencias calculables: MASTER (o quien crea una sala vacía con
@@ -1796,6 +2113,9 @@ async function broadcastFullSyncInner(fromFirebaseListener = false, localAlready
       return;
     }
     _pendingCloudSync = false;
+    commitSentJson();
+    _liveDirty.clear();
+    liveNoteTombs();
     if (_bfsRetryTimer) { clearTimeout(_bfsRetryTimer); _bfsRetryTimer = null; }
     if (!setPromise) console.info('[Firebase] sin cambios que enviar');
     updateCloudBadge('online', 'En Línea: ' + cloudRoomId + ' · Firebase');
@@ -1826,9 +2146,20 @@ async function broadcastFullSyncInner(fromFirebaseListener = false, localAlready
   }
 }
 
+let _quickSyncTimer = null;
 async function saveLocalData() {
   if (window.__almSwapping) return; // ver broadcastFullSync: evita guardar datos de un almacén en la base del otro
   try { stampLocalEdits(); } catch (e) { console.warn('[Sync] versiones:', e); }
+  // Red de seguridad: todo cambio guardado en este equipo sale a Firebase al
+  // instante, aunque la acción que lo hizo no haya pedido el envío.
+  // Envío inmediato de solo lo que cambió (canal en vivo).
+  if (currentUser && cloudRoomId && _liveReady) livePush();
+  if (_dirtySinceSync && currentUser && cloudRoomId && !_quickSyncTimer) {
+    _quickSyncTimer = setTimeout(() => {
+      _quickSyncTimer = null;
+      if (_dirtySinceSync) broadcastFullSync(true, true).catch(() => {});
+    }, 200);
+  }
   await Promise.all([
     idbSyncStore('products', products),
     idbSyncStore('ventas', ventas),
@@ -2429,6 +2760,7 @@ async function init() {
   valesInventario = applyTombstones(valesInventario, deletedValesInventario);
   movimientos = applyTombstones(movimientos, deletedMovimientos);
   users = applyTombstones(users, deletedUsers);
+  try { const c = await idbGetMeta('corte', null); corteHasta = 0; corteInfo = null; if (c) setCorte(c, false); } catch (e) {}
   syncMovimientoClientesFromVentas();
   // Lo cargado de este equipo es el punto de partida para detectar qué se
   // modifica después (ver "VERSIONES POR REGISTRO").
@@ -2764,6 +3096,7 @@ async function logout(reason) {
     currentUser = null;
     try { if (typeof window.compraProStopIdle === 'function') window.compraProStopIdle(); } catch (_) {}
     try { if (firebaseRoomRef) firebaseRoomRef.off(); } catch (_) {}
+    try { detachLiveChannel(); } catch (_) {}
     firebaseRoomRef = null;
     firebaseListeningPath = '';
     firebaseConnectionIsUp = false;
@@ -3248,7 +3581,8 @@ function showSection(name) {
     'inv-fisico':'physical.view', ventas:'purchases.create', 'vale-manual':'vouchers.view',
     'historial-ventas':'purchases.view', 'ventas-material':'reports.export',
     movimientos:'movements.view', kardex:'kardex.view', config:'settings.view',
-    'stock-minimo':'inventory.view', ordenes:'purchases.create', seguridad:'users.manage', entradas:'inventory.receive'
+    'stock-minimo':'inventory.view', ordenes:'purchases.create', seguridad:'users.manage', entradas:'inventory.receive',
+    archivo:'purchases.view'
   }[name];
   const sectionAlternatives = {
     inventario: ['inventory.view','inventory.create','inventory.edit','inventory.delete','inventory.import'],
@@ -3261,7 +3595,8 @@ function showSection(name) {
     config: ['users.manage','settings.view','settings.connection.edit','backup.view','backup.export','backup.restore','backup.delete'],
     'inv-fisico': ['physical.view','physical.edit'],
     entradas: ['inventory.receive','inventory.receipts.view','inventory.receipts.edit','inventory.receipts.delete'],
-    'vale-manual': ['vouchers.view','vouchers.create','vouchers.edit','vouchers.delete']
+    'vale-manual': ['vouchers.view','vouchers.create','vouchers.edit','vouchers.delete'],
+    archivo: ['purchases.view','movements.view','vouchers.view','users.manage']
   };
   if (sectionAlternatives[name]) {
     if (!hasAnyPermission(sectionAlternatives[name])) {
@@ -4630,9 +4965,11 @@ function mergeProducts(localArr, remoteArr) {
     if (p.stockKardex) cur.flag = true;
     if (p.kardexOpeningQty !== undefined) {
       const t = Number(p.kardexUpdatedAt) || 0; // 0 = saldo de una versión anterior (el más viejo)
-      if (cur.opening === undefined || t < cur.openingT) {
-        cur.opening = { kardexOpeningQty: p.kardexOpeningQty, kardexOpeningCost: p.kardexOpeningCost, kardexOpeningDate: p.kardexOpeningDate, kardexBaselineNote: p.kardexBaselineNote, kardexUpdatedAt: p.kardexUpdatedAt };
+      const c = Number(p.kardexCorte) || 0;     // saldo de un cierre de año: el cierre más reciente manda
+      if (cur.opening === undefined || c > cur.openingC || (c === cur.openingC && t < cur.openingT)) {
+        cur.opening = { kardexOpeningQty: p.kardexOpeningQty, kardexOpeningCost: p.kardexOpeningCost, kardexOpeningDate: p.kardexOpeningDate, kardexBaselineNote: p.kardexBaselineNote, kardexUpdatedAt: p.kardexUpdatedAt, kardexCorte: p.kardexCorte };
         cur.openingT = t;
+        cur.openingC = c;
       }
     }
     info.set(k, cur);
@@ -4644,9 +4981,11 @@ function mergeProducts(localArr, remoteArr) {
     if (extra.flag && !p.stockKardex) out = { ...out, stockKardex: true };
     if (extra.opening && (out.kardexOpeningQty === undefined ||
         (Number(out.kardexUpdatedAt) || 0) !== extra.openingT ||
+        (Number(out.kardexCorte) || 0) !== extra.openingC ||
         Number(out.kardexOpeningQty) !== Number(extra.opening.kardexOpeningQty))) {
       const o = { ...extra.opening };
       if (o.kardexUpdatedAt === undefined) o.kardexUpdatedAt = 0;
+      if (!o.kardexCorte) delete o.kardexCorte;
       Object.keys(o).forEach(key => { if (o[key] === undefined) delete o[key]; });
       out = { ...out, ...o };
     }
@@ -4659,7 +4998,7 @@ function mergeProducts(localArr, remoteArr) {
 // entrada). Si es así hay que volver a publicar; antes se quedaban solo aquí.
 function localHasUnsyncedChanges(remoteData) {
   if (!remoteData) return false;
-  const check = (localArr, remoteArr) => {
+  const checkRaw = (localArr, remoteArr) => {
     if (!Array.isArray(localArr) || !localArr.length) return false;
     const remoteMap = new Map();
     // Firebase puede devolver una lista como objeto {0:…,1:…}; se trata igual.
@@ -4671,6 +5010,7 @@ function localHasUnsyncedChanges(remoteData) {
       return (Number(l.updatedAt) || 0) > remoteMap.get(k);
     });
   };
+  const check = checkRaw;
   const checkTomb = (localArr, remoteArr) => {
     if (!Array.isArray(localArr) || !localArr.length) return false;
     const rem = Array.isArray(remoteArr) ? remoteArr : (remoteArr && typeof remoteArr === 'object' ? Object.values(remoteArr) : []);
@@ -6061,7 +6401,7 @@ function buildF361LegacyExcel(v) {
   <h2>COMPRA Pro</h2>
   <h3>Mario Alberto Chable García</h3>
   <p>Lic. en Informática · Desarrollador de software</p>
-  <span class="dev-version">VERSIÓN 3.0.11 · 2026</span>
+  <span class="dev-version">VERSIÓN 3.1.0 · 2026</span>
   <div class="dev-feature-grid">
     <span>📦 Inventario</span>
     <span>🧾 Compras</span>
@@ -6406,8 +6746,8 @@ async function exportF361Batch() {
   }
 }
 
-function viewVenta(id) {
-  const v = ventas.find(x => x.id === id);
+function viewVenta(id, archivedObj) {
+  const v = archivedObj || ventas.find(x => x.id === id);
   if (!v) { showToast('Compra no encontrada', 'error'); return; }
   currentViewingVenta = v;
   currentViewingValeManual = null;
@@ -6479,7 +6819,7 @@ function viewVenta(id) {
 function viewValeManual(id) {
   if (!requirePermission('vouchers.view')) return;
   const key = String(id);
-  const v = (Array.isArray(valesManuales) ? valesManuales : []).find(x => String(x.id) === key);
+  const v = arguments[1] || (Array.isArray(valesManuales) ? valesManuales : []).find(x => String(x.id) === key);
   if (!v) { showToast('Vale manual no encontrado', 'error'); return; }
   const normalized = normalizeValeForF361(v);
   currentViewingValeManual = v;
