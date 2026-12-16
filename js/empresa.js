@@ -66,6 +66,7 @@
   setInterval(ensureSync, 4000);
 
   async function guardar(nuevo) {
+    if (!puedeEditar()) { if (typeof showToast === 'function') showToast('No tienes permiso para modificar los datos de la empresa.', 'error'); return; }
     cfg = Object.assign({}, DEF, nuevo, { _updatedAt: Date.now(), _by: (typeof currentUser !== 'undefined' && currentUser) ? (currentUser.username || '') : '' });
     saveLocal(); pintarMarca();
     try {
@@ -246,7 +247,7 @@
     };
     window.exportF361Batch = async function () {
       if (window.empresaUsaF361()) return origBatch.apply(this, arguments);
-      if (typeof requirePermission === 'function' && !requirePermission('reports.export')) return;
+      if (typeof requirePermission === 'function' && !requirePermission('folios.print', 'No tienes permiso para imprimir folios.')) return;
       var list = typeof f361GetSelectedVentas === 'function' ? f361GetSelectedVentas() : [];
       if (!list.length) { toast('No hay ventas en el periodo seleccionado.', 'warning'); return; }
       var t = await preguntar(); if (t === 'cancel') return;
@@ -275,7 +276,7 @@
   }
 
   /* ---------- pantalla en Configuración ---------- */
-  function puedeEditar() { try { return currentUser && (currentUser.role === 'admin' || currentUser.role === 'master'); } catch (e) { return false; } }
+  function puedeEditar() { try { return !!currentUser && (currentUser.role === 'master' || userHasPermission('company.edit')); } catch (e) { return false; } }
 
   function pintarPantalla() {
     var sec = document.getElementById('section-config'); if (!sec) return;
@@ -285,7 +286,7 @@
     var c = window.empresaDatos(), ed = puedeEditar(), dis = ed ? '' : ' disabled', f = formato();
     var inp = function (id, label, val, extra) { return '<div class="form-group" style="flex:1;min-width:200px"><label>' + label + '</label><input id="' + id + '" value="' + esc(val) + '"' + dis + (extra || '') + '></div>'; };
     box.innerHTML = '<div class="net-box-title"><i class="fas fa-building" style="color:#059669;"></i> Datos de la empresa</div>' +
-      '<div class="net-box-sub">Aparecen en las notas de venta, tickets, órdenes de compra y Kardex impresos, en todas las computadoras de la empresa.' + (ed ? '' : ' <b>Solo el administrador puede modificarlos.</b>') + '</div>' +
+      '<div class="net-box-sub">Aparecen en las notas de venta, tickets, órdenes de compra y Kardex impresos, en todas las computadoras de la empresa.' + (ed ? '' : ' <b>Necesitas el permiso «Modificar datos de la empresa» para cambiarlos.</b>') + '</div>' +
       '<div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:12px;align-items:flex-start">' +
       '<div style="width:130px;text-align:center"><div id="emp-logo-prev" style="width:130px;height:110px;border:1px dashed #94a3b8;border-radius:12px;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#fff">' + (c.logo ? '<img src="' + esc(c.logo) + '" style="max-width:100%;max-height:100%;object-fit:contain">' : '<span style="color:#94a3b8;font-size:.8rem">Sin logo</span>') + '</div>' +
       (ed ? '<label class="btn btn-outline btn-sm" style="margin-top:6px;cursor:pointer;display:inline-flex"><i class="fas fa-image"></i> Logo<input type="file" id="emp-logo" accept="image/*" hidden></label>' + (c.logo ? ' <button class="btn btn-outline btn-sm" id="emp-logo-x" style="margin-top:6px">Quitar</button>' : '') : '') + '</div>' +

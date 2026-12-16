@@ -490,9 +490,12 @@ function open(){
   setTimeout(function(){$('#etqQ').focus()},50)}
 function close(){$('#etq').classList.remove('open')}
 
-window.openEtiquetasModal=open;
+/* Permiso "Imprimir etiquetas" */
+function puedeEtq(){try{if(typeof userHasPermission==='function'&&userHasPermission('labels.print'))return true}catch(e){}
+  if(typeof showToast==='function')showToast('No tienes permiso para imprimir etiquetas.','error');return false}
+window.openEtiquetasModal=function(){if(!puedeEtq())return;open()};
 /* Abre etiquetas con un material ya elegido (desde el historial o el buscador) */
-window.openEtiquetasFor=function(pid){open();var it=CAT.filter(function(x){return String(x.id)===String(pid)})[0];if(it)setTimeout(function(){select(it)},60)};
+window.openEtiquetasFor=function(pid){if(!puedeEtq())return;open();var it=CAT.filter(function(x){return String(x.id)===String(pid)})[0];if(it)setTimeout(function(){select(it)},60)};
 
 /* ---------- IMPRESIÓN EN LOTE (p. ej. todos los materiales de una entrada) ----------
    list: [{pid, copies, qty}]. Cada etiqueta se ajusta por separado con la configuración actual. */
@@ -532,6 +535,7 @@ function printLote(){
   setTimeout(function(){window.print();setTimeout(function(){document.body.classList.remove('etq-printing');$('#etq-page').textContent=''},500)},80)}
 window.__etqBuildLote=function(){return lote?buildLoteHTML():null};
 window.openEtiquetasLote=function(list){
+  if(!puedeEtq())return;
   open();
   var miss=0;
   lote=(list||[]).map(function(x){var it=CAT.filter(function(c){return String(c.id)===String(x.pid)})[0];if(!it){miss++;return null}return {item:it,copies:Math.max(0,parseInt(x.copies)||1),qty:Number(x.qty)||1}}).filter(Boolean);

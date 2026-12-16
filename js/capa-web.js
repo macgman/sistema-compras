@@ -57,7 +57,9 @@ function buildUser(){buildTools();if(typeof currentUser==='undefined'||!currentU
   var n=currentUser.name||currentUser.username||'?';$('#wr-av').textContent=n.trim().charAt(0).toUpperCase();
   $('#wr-who').innerHTML='<b>'+String(n).replace(/[<&]/g,'')+'</b><small>'+({admin:'Administrador',folio:'Usuario + Folio'}[currentUser.role]||'Usuario')+'</small>';}
 /* ---- Respaldo JSON (solo lectura de los datos) ---- */
-function backup(){try{
+function hp(k){try{return typeof userHasPermission==='function'&&userHasPermission(k)}catch(e){return false}}
+function hpAny(l){return l.some(hp)}
+function backup(){if(!hp('backup.export')){toast('No tienes permiso para crear respaldos.','error');return}try{
   var d={app:'COMPRA',version:ver(),exportado:new Date().toISOString(),
     products:typeof products!=='undefined'?products:[],ventas:typeof ventas!=='undefined'?ventas:[],
     movimientos:typeof movimientos!=='undefined'?movimientos:[],valesManuales:typeof valesManuales!=='undefined'?valesManuales:[],
@@ -69,18 +71,21 @@ function backup(){try{
 /* ---- Paleta Ctrl+K ---- */
 var items=[],sel=0;
 function collect(){items=[];document.querySelectorAll('#sidebar nav a').forEach(function(a){if(a.offsetParent!==null){var s=a.querySelector('span');items.push({t:s?s.textContent:a.textContent.trim(),i:(a.querySelector('i')||{}).className||'fas fa-arrow-right',f:function(){a.click()}})}});
-  items.push({t:'Cambiar modo claro/oscuro',i:'fas fa-circle-half-stroke',f:toggleTheme},{t:'Descargar respaldo (JSON)',i:'fas fa-file-export',f:backup},{t:'Cerrar sesión',i:'fas fa-right-from-bracket',f:function(){logout()}});}
+  items.push({t:'Cambiar modo claro/oscuro',i:'fas fa-circle-half-stroke',f:toggleTheme});
+  if(hp('backup.export'))items.push({t:'Descargar respaldo (JSON)',i:'fas fa-file-export',f:backup});
+  items.push({t:'Cerrar sesión',i:'fas fa-right-from-bracket',f:function(){logout()}});}
 function found(q){var r=[];if(q.length<2||typeof currentUser==='undefined'||!currentUser)return r;
   var words=q.split(/\s+/).filter(Boolean);
   var hit=function(txt){txt=String(txt||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');return words.every(function(w){return txt.indexOf(w.normalize('NFD').replace(/[\u0300-\u036f]/g,''))>-1})};
-  (typeof products!=='undefined'?products:[]).some(function(p){if(r.length>=8)return true;
-    if(hit((p.clave||'')+' '+(p.descripcion||'')+' '+(p.partida||'')+' '+(p.contrato||'')))r.push({t:'Material: '+String(p.descripcion||p.clave).slice(0,60)+(p.clave&&p.clave!=='N/A'?' ('+p.clave+')':'')+' · existencia '+(Number(p.cantidad)||0),i:'fas fa-box',f:function(){if(typeof window.wrHistorial==='function')window.wrHistorial(p.id);else goInv(p)}});return false});
-  var n=0;(typeof ventas!=='undefined'?ventas:[]).some(function(v){if(n>=5)return true;
+  var canInv=typeof canAccessSection==='function'?canAccessSection('inventario'):true;
+  (canInv&&typeof products!=='undefined'?products:[]).some(function(p){if(r.length>=8)return true;
+    if(hit((p.clave||'')+' '+(p.descripcion||'')+' '+(p.partida||'')+' '+(p.contrato||'')))r.push({t:'Material: '+String(p.descripcion||p.clave).slice(0,60)+(p.clave&&p.clave!=='N/A'?' ('+p.clave+')':'')+' · existencia '+(Number(p.cantidad)||0),i:'fas fa-box',f:function(){if(typeof window.wrHistorial==='function'&&hpAny(['movements.view','kardex.view','movements.edit','kardex.adjust']))window.wrHistorial(p.id);else goInv(p)}});return false});
+  var n=0;(hpAny(['purchases.view','purchases.edit','purchases.delete'])&&typeof ventas!=='undefined'?ventas:[]).some(function(v){if(n>=5)return true;
     if(((v.folio||'')+' '+(v.cliente||'')).toLowerCase().indexOf(q)>-1){n++;r.push({t:'Compra '+(v.folio||'')+(v.cliente?' · '+v.cliente:''),i:'fas fa-receipt',f:function(){window.showSection('historial-ventas');setTimeout(function(){var s=$('#hv-search');if(s){s.value=v.folio||'';s.dispatchEvent(new Event('input'))}},80)}})}return false});
-  var nv=0;(typeof valesManuales!=='undefined'?valesManuales:[]).some(function(v){if(nv>=5)return true;
+  var nv=0;(hp('vouchers.view')&&typeof valesManuales!=='undefined'?valesManuales:[]).some(function(v){if(nv>=5)return true;
     if(hit((v.folio||'')+' '+(v.trabajador||'')+' '+(v.departamento||''))){nv++;r.push({t:'Vale manual '+(v.folio||'')+(v.trabajador?' · '+v.trabajador:'')+(v.fecha?' · '+v.fecha:''),i:'fas fa-file-signature',f:function(){if(typeof viewValeManual==='function')viewValeManual(v.id)}})}return false});
   var ex=typeof window.wrExtData==='function'?window.wrExtData():null,ne=0;
-  if(ex&&ex.entradas)Object.keys(ex.entradas).some(function(k){var e=ex.entradas[k];if(!e)return false;if(ne>=5)return true;
+  if(ex&&ex.entradas&&hpAny(['inventory.receive','inventory.receipts.view','inventory.receipts.edit','inventory.receipts.delete']))Object.keys(ex.entradas).some(function(k){var e=ex.entradas[k];if(!e)return false;if(ne>=5)return true;
     var docs=(e.items||[]).map(function(i){return (i.docTipo||'')+' '+(i.factura||'')+' '+(i.clave||'')+' '+(i.descripcion||'')}).join(' ');
     if(hit((e.folio||'')+' '+(e.proveedor||'')+' '+(e.remision||'')+' '+docs)){ne++;r.push({t:'Entrada '+(e.folio||'')+' · '+(e.proveedor||'')+(e.fecha?' · '+e.fecha:''),i:'fas fa-dolly',f:function(){window.showSection('entradas');setTimeout(function(){window.wrViewEntrada(e.id)},80)}})}return false});
   return r}
@@ -184,12 +189,12 @@ function bell(open){var s=split();badge(s);var p=$('#wr-pop');if(!p)return;if(op
 function itRow(x,read){var q=Number(x.cantidad)||0,k=esc2(pid(x));
   return '<div class="it"><span data-a="go" data-k="'+k+'">'+esc2(String(x.descripcion||x.clave).slice(0,52))+'</span><em>'+q+'</em><button data-a="'+(read?'un':'rd')+'" data-k="'+k+'" title="'+(read?'Restaurar alerta':'Marcar como leída')+'">'+(read?'↺':'✓')+'</button></div>'}
 function renderPop(s){var h='<h5><span><i class="fas fa-bell"></i> Alertas</span>'+(s.un.length||bkDue()?'<button class="lnk" data-a="all">✓ Marcar todas como leídas</button>':'')+'</h5><div class="body">';
-  if(bkDue())h+='<div class="it"><span><b>Respaldo pendiente:</b> hace más de 7 días sin descargar uno.</span><button data-a="bk" title="Descargar ahora">⬇</button></div>';
+  if(bkDue()&&hp('backup.export'))h+='<div class="it"><span><b>Respaldo pendiente:</b> hace más de 7 días sin descargar uno.</span><button data-a="bk" title="Descargar ahora">⬇</button></div>';
   if(!s.un.length&&!bkDue())h+='<div class="wr-empty">Todo al día ✓<br>No hay alertas sin leer</div>';
   s.un.slice(0,30).forEach(function(x){h+=itRow(x,false)});
   if(s.un.length>30)h+='<div class="wr-empty">y '+(s.un.length-30)+' más sin leer…</div>';
   if(s.rd.length){h+='<div class="foot2"><a data-a="tg">'+(showRd?'Ocultar':'Ver')+' leídas ('+s.rd.length+')</a></div>';if(showRd)s.rd.slice(0,30).forEach(function(x){h+=itRow(x,true)})}
-  $('#wr-pop').innerHTML=h+'</div><div class="pf"><a data-a="inv">Ver inventario →</a><a data-a="xl">Exportar a Excel</a></div>'}
+  $('#wr-pop').innerHTML=h+'</div><div class="pf"><a data-a="inv">Ver inventario →</a>'+(hp('reports.export')?'<a data-a="xl">Exportar a Excel</a>':'')+'</div>'}
 function alertAct(a,k){var P=typeof products!=='undefined'?products:[],p=P.filter(function(x){return pid(x)===k})[0],m=readMap();
   if(a==='all'){split().un.forEach(function(x){m[pid(x)]=Number(x.cantidad)||0});saveRead(m);pset('wr-bksnooze',Date.now()+864e5)}
   else if(a==='rd'&&p){m[k]=Number(p.cantidad)||0;saveRead(m)}
@@ -197,7 +202,7 @@ function alertAct(a,k){var P=typeof products!=='undefined'?products:[],p=P.filte
   else if(a==='tg')showRd=!showRd;
   else if(a==='bk')backup();
   else if(a==='inv'){$('#wr-pop').classList.remove('open');window.showSection('inventario')}
-  else if(a==='xl')exportCrit();
+  else if(a==='xl'){if(hp('reports.export'))exportCrit()}
   else if(a==='go'&&p){$('#wr-pop').classList.remove('open');goInv(p)}
   bell(false)}
 function goInv(p){window.showSection('inventario');setTimeout(function(){var s=$('#inv-search');if(s){s.value=(p.clave&&p.clave!=='N/A')?p.clave:p.descripcion;s.dispatchEvent(new Event('input'))}},80)}

@@ -164,7 +164,7 @@ function dash() {
     if (tbl && tbl.tHead && !tbl.dataset.wxHead) { tbl.tHead.innerHTML = '<tr><th>Clave</th><th>Descripción</th><th>Unidad</th><th>Stock / mínimo</th><th></th></tr>'; tbl.dataset.wxHead = '1'; }
     tb.innerHTML = low.slice(0, 10).map(function (p) {
       var q = Number(p.cantidad) || 0;
-      return '<tr><td><span class="clave-cell">' + E(p.clave || 'N/A') + '</span></td><td>' + E(p.descripcion) + '</td><td>' + E(p.unidad) + '</td><td><span class="badge ' + (q <= 0 ? 'badge-zero' : 'badge-critical') + '">' + num(q) + '</span> <small>/ ' + minOf(p) + '</small></td><td><button class="btn btn-outline btn-sm wx-hist-btn" onclick="wrHistorial(' + JSON.stringify(String(p.id)).replace(/"/g, '&quot;') + ')">Historial</button></td></tr>';
+      return '<tr><td><span class="clave-cell">' + E(p.clave || 'N/A') + '</span></td><td>' + E(p.descripcion) + '</td><td>' + E(p.unidad) + '</td><td><span class="badge ' + (q <= 0 ? 'badge-zero' : 'badge-critical') + '">' + num(q) + '</span> <small>/ ' + minOf(p) + '</small></td><td>' + (canHist() ? '<button class="btn btn-outline btn-sm wx-hist-btn" onclick="wrHistorial(' + JSON.stringify(String(p.id)).replace(/"/g, '&quot;') + ')">Historial</button>' : '') + '</td></tr>';
     }).join('') || '<tr><td colspan="5" style="text-align:center;padding:18px">Ningún material bajo su mínimo ✓</td></tr>';
   }
   alertOnce(low);
@@ -212,7 +212,9 @@ function spark(list, cur) {
   var d = pts.map(function (v, i) { return (i ? 'L' : 'M') + (i * step).toFixed(1) + ' ' + (h - 4 - v / mx * (h - 10)).toFixed(1); }).join(' ');
   return '<svg class="wx-spark" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none"><path d="' + d + ' L' + w + ' ' + h + ' L0 ' + h + 'Z" fill="rgba(5,150,105,.12)"/><path d="' + d + '" fill="none" stroke="#059669" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>';
 }
+function canHist() { return can('movements.view') || can('kardex.view') || can('movements.edit') || can('kardex.adjust'); }
 window.wrHistorial = function (pid) {
+  if (!canHist()) { T('No tienes permiso para consultar el historial de movimientos.', 'error'); return; }
   var p = P().filter(function (x) { return String(x.id) === String(pid); })[0];
   if (!p) { T('Material no encontrado', 'error'); return; }
   var list = MV().filter(function (m) { return String(m.productId) === String(p.id); }).sort(function (a, b) { return movTime(b) - movTime(a); });
@@ -238,8 +240,8 @@ window.wrHistorial = function (pid) {
   var btns = '<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin:4px 0 12px">' +
     '<button class="btn btn-outline btn-sm" data-h="inv"><i class="fas fa-box-open"></i> Ver en inventario</button>' +
     (can('kardex.view') ? '<button class="btn btn-outline btn-sm" data-h="kdx"><i class="fas fa-list-alt"></i> Kardex</button>' : '') +
-    (typeof window.openEtiquetasFor === 'function' ? '<button class="btn btn-outline btn-sm" data-h="etq"><i class="fas fa-tags"></i> Imprimir etiqueta</button>' : '') +
-    (can('inventory.edit') && typeof openEntradaModal === 'function' ? '<button class="btn btn-primary btn-sm" data-h="in"><i class="fas fa-arrow-down"></i> Dar entrada</button>' : '') + '</div>';
+    (typeof window.openEtiquetasFor === 'function' && can('labels.print') ? '<button class="btn btn-outline btn-sm" data-h="etq"><i class="fas fa-tags"></i> Imprimir etiqueta</button>' : '') +
+    ((can('inventory.edit') || can('inventory.receive')) && typeof openEntradaModal === 'function' ? '<button class="btn btn-primary btn-sm" data-h="in"><i class="fas fa-arrow-down"></i> Dar entrada</button>' : '') + '</div>';
   var m = modal('<i class="fas fa-clock-rotate-left"></i> Historial del material', info + head + spark(list, q) + btns + tl);
   $$('[data-h]', m).forEach(function (b) {
     b.onclick = function () {
@@ -258,7 +260,7 @@ if (typeof origInv === 'function') window.renderInventario = function () {
   var r = origInv.apply(this, arguments);
   try {
     $$('#inv-tbody tr').forEach(function (tr) {
-      if (tr.querySelector('.wx-hist-btn')) return;
+      if (tr.querySelector('.wx-hist-btn') || !canHist()) return;
       var b = tr.querySelector('button[onclick*="openProductModal("],button[onclick*="openEntradaModal("],button[onclick*="toggleProductLock("]'); if (!b) return;
       var m = /\(\s*['"]?([^'")]+)['"]?\s*\)/.exec(b.getAttribute('onclick') || ''); if (!m) return;
       var box = b.parentElement, h = document.createElement('button');

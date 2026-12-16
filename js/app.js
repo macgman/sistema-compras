@@ -282,7 +282,8 @@ const COMPRA_PERMISSION_GROUPS = [
     ['inventory.view','Consultar inventario'], ['inventory.receive','Registrar entrada por remisión'], ['inventory.receipts.view','Consultar entradas por remisión'], ['inventory.receipts.edit','Modificar entradas por remisión'], ['inventory.receipts.delete','Cancelar / eliminar entradas por remisión'], ['inventory.create','Agregar materiales'],
     ['inventory.edit','Modificar materiales'], ['inventory.delete','Eliminar materiales'],
     ['inventory.import','Carga masiva / importar'],
-    ['inventory.lock','Bloquear / desbloquear materiales'], ['stock.min.edit','Modificar stock mínimo y destinatarios de alertas']
+    ['inventory.lock','Bloquear / desbloquear materiales'], ['stock.min.edit','Modificar stock mínimo y destinatarios de alertas'],
+    ['services.manage','Administrar lista de servicios (Curación, Laboratorio…)']
   ]],
   ['Inventario físico', [
     ['physical.view','Consultar inventario físico'], ['physical.edit','Modificar inventario físico']
@@ -290,7 +291,7 @@ const COMPRA_PERMISSION_GROUPS = [
   ['Compras', [
     ['purchases.create','Registrar compras'], ['purchases.view','Consultar historial de compras'],
     ['purchases.edit','Modificar compras'], ['purchases.delete','Eliminar compras'],
-    ['suppliers.manage','Gestionar proveedores']
+    ['suppliers.manage','Gestionar proveedores'], ['orders.approve','Aprobar órdenes de compra']
   ]],
   ['Vales manuales y donaciones', [
     ['vouchers.view','Consultar vales'], ['vouchers.create','Crear vales'],
@@ -312,6 +313,9 @@ const COMPRA_PERMISSION_GROUPS = [
   ['Respaldos', [
     ['backup.view','Consultar respaldos'], ['backup.export','Crear respaldos'],
     ['backup.restore','Restaurar respaldos'], ['backup.delete','Eliminar respaldos (requiere almacenamiento central)']
+  ]],
+  ['Archivo histórico', [
+    ['archive.close','Cierre de año (pasar años anteriores al archivo)']
   ]],
   ['Sistema', [
     ['system.reset','Borrar todos los datos']
@@ -339,7 +343,7 @@ const COMPRA_USER_DEFAULTS = [
 // Versión 2 del catálogo (08/12/2026). Los usuarios guardados antes reciben
 // los permisos nuevos según lo que ya podían hacer, para que nadie pierda acceso.
 // Cuando el administrador vuelve a guardar al usuario, cuenta lo que marque.
-const PERMISSIONS_VERSION = 2;
+const PERMISSIONS_VERSION = 3;
 const PERMISSION_INHERIT_V2 = {
   'inventory.lock': ['inventory.edit'],
   'stock.min.edit': ['inventory.edit'],
@@ -349,13 +353,25 @@ const PERMISSION_INHERIT_V2 = {
   'labels.print': ['inventory.view'],
   'company.edit': ['users.manage']
 };
+// Versión 3 (15/12/2026): permisos que antes dependían de otros. Quien ya podía
+// hacerlo los recibe automáticamente (igual que INHERIT_V3 en permisos.js del servidor).
+const PERMISSION_INHERIT_V3 = {
+  'orders.approve': ['purchases.edit'],
+  'services.manage': ['users.manage'],
+  'archive.close': ['users.manage']
+};
 function withInheritedPermissions(list, user) {
   const out = new Set(list);
-  if ((Number(user && user.permissionsVersion) || 0) >= PERMISSIONS_VERSION) return [...out];
-  Object.entries(PERMISSION_INHERIT_V2).forEach(([key, sources]) => {
+  const ver = Number(user && user.permissionsVersion) || 0;
+  if (ver >= PERMISSIONS_VERSION) return [...out];
+  const inherit = map => Object.entries(map).forEach(([key, sources]) => {
     if (sources.some(src => out.has(src))) out.add(key);
   });
-  if (user && user.role === 'admin') out.add('company.edit');
+  if (ver < 2) {
+    inherit(PERMISSION_INHERIT_V2);
+    if (user && user.role === 'admin') out.add('company.edit');
+  }
+  inherit(PERMISSION_INHERIT_V3);
   return [...out];
 }
 function effectivePermissionList(user) {
@@ -441,17 +457,17 @@ function applyGranularPermissions() {
   };
   document.querySelectorAll('[data-permission]').forEach(el => {
     const navAccess = {
-      'nav-config': ['users.manage','settings.view','settings.connection.edit','backup.view','backup.export','backup.restore','backup.delete'],
-      'nav-ordenes': ['purchases.view','purchases.create','purchases.edit','purchases.delete'],
+      'nav-config': ['users.manage','settings.view','settings.connection.edit','backup.view','backup.export','backup.restore','backup.delete','company.edit'],
+      'nav-ordenes': ['purchases.view','purchases.create','purchases.edit','purchases.delete','suppliers.manage','orders.approve'],
       'nav-seguridad': ['users.manage'],
       'nav-vale-inventario': ['vouchers.view','vouchers.create','vouchers.edit','vouchers.delete'],
-      'nav-inventario': ['inventory.view','inventory.create','inventory.edit','inventory.delete','inventory.import'],
+      'nav-inventario': ['inventory.view','inventory.create','inventory.edit','inventory.delete','inventory.import','inventory.lock','services.manage'],
       'nav-ventas': ['purchases.create','purchases.edit'],
       'nav-historial-ventas': ['purchases.view','purchases.edit','purchases.delete','vouchers.view','vouchers.edit','vouchers.delete'],
       'nav-movimientos': ['movements.view','movements.edit'],
       'nav-kardex': ['kardex.view','kardex.adjust'],
       'nav-entradas': ['inventory.receive','inventory.receipts.view','inventory.receipts.edit','inventory.receipts.delete'],
-      'nav-archivo': ['purchases.view','movements.view','vouchers.view','users.manage']
+      'nav-archivo': ['purchases.view','movements.view','vouchers.view','archive.close']
     }[el.id];
     const dp = el.dataset.permission || '';
     setVisible(el, navAccess ? hasAnyPermission(navAccess)
@@ -536,7 +552,7 @@ window.updateNavGroupHeaders = updateNavGroupHeaders;
 // ---------------------------------------------------------------
 const SECTION_ACCESS = {
   dashboard: ['dashboard.view'],
-  inventario: ['inventory.view','inventory.create','inventory.edit','inventory.delete','inventory.import'],
+  inventario: ['inventory.view','inventory.create','inventory.edit','inventory.delete','inventory.import','inventory.lock','services.manage'],
   'vale-inventario': ['vouchers.view','vouchers.create','vouchers.edit','vouchers.delete'],
   'inv-fisico': ['physical.view','physical.edit'],
   ventas: ['purchases.create','purchases.edit','vouchers.create','vouchers.edit'],
@@ -547,7 +563,7 @@ const SECTION_ACCESS = {
   kardex: ['kardex.view','kardex.adjust'],
   config: ['users.manage','settings.view','settings.connection.edit','backup.view','backup.export','backup.restore','backup.delete','company.edit'],
   'stock-minimo': ['inventory.view','stock.min.edit'],
-  ordenes: ['purchases.view','purchases.create','purchases.edit','purchases.delete','suppliers.manage'],
+  ordenes: ['purchases.view','purchases.create','purchases.edit','purchases.delete','suppliers.manage','orders.approve'],
   entradas: ['inventory.receive','inventory.receipts.view','inventory.receipts.edit','inventory.receipts.delete'],
   seguridad: ['users.manage']
 };
@@ -606,9 +622,9 @@ window.syncSessionFromUsers = syncSessionFromUsers;
 // ---------------------------------------------------------------
 const _W_INV = ['inventory.create','inventory.edit','inventory.delete','inventory.import','inventory.lock',
   'inventory.receive','inventory.receipts.edit','inventory.receipts.delete','physical.edit','kardex.adjust','movements.edit',
-  'purchases.create','purchases.edit','purchases.delete','backup.restore'];
-const _W_VALES = ['vouchers.create','vouchers.edit','vouchers.delete','backup.restore'];
-const _W_COMPRAS = ['purchases.create','purchases.edit','purchases.delete','backup.restore'];
+  'purchases.create','purchases.edit','purchases.delete','backup.restore','archive.close'];
+const _W_VALES = ['vouchers.create','vouchers.edit','vouchers.delete','backup.restore','archive.close'];
+const _W_COMPRAS = ['purchases.create','purchases.edit','purchases.delete','backup.restore','archive.close'];
 const _W_FOLIO = ['purchases.create','purchases.edit','purchases.delete','vouchers.create','vouchers.edit','vouchers.delete',
   'folios.edit','inventory.receive','inventory.receipts.edit','inventory.receipts.delete','backup.restore'];
 const DATA_WRITE_PERMISSIONS = {
@@ -617,7 +633,8 @@ const DATA_WRITE_PERMISSIONS = {
   ventas: _W_COMPRAS, deletedVentas: _W_COMPRAS,
   valesManuales: _W_VALES, deletedValesManuales: _W_VALES, valesInventario: _W_VALES, deletedValesInventario: _W_VALES,
   currentFolio: _W_FOLIO, currentFolioUpdatedAt: _W_FOLIO, folioSequence: _W_FOLIO,
-  users: ['users.manage'], deletedUsers: ['users.manage']
+  users: ['users.manage'], deletedUsers: ['users.manage'],
+  corte: ['users.manage','archive.close']
 };
 function canWriteCloudPath(path) {
   if (isMasterUser()) return true;
@@ -796,6 +813,9 @@ let deletedValesInventario = [];
 let invPage = 1, invPerPage = 25, ifPage = 1, ifPerPage = 50, ifCounts = {};
 let ventaItems = [], editingVentaId = null, ventaSearchResults = [];
 let editingValeManualId = null;
+// Conversión entre VALE MANUAL y VENTA conservando el mismo folio.
+let convertFromValeId = null;   // vale manual que se está convirtiendo en venta
+let convertFromVentaId = null;  // venta que se está convirtiendo en vale manual
 let currentViewingVenta = null;
 let currentViewingValeManual = null;
 
@@ -2890,7 +2910,7 @@ function addMov(type, pid, qty, note="", folio="", cliente="", opts={}) {
     partida: fixTextForExcel(opts.partida || p.partida || ''), contrato: fixTextForExcel(opts.contrato || p.contrato || ''),
     qty: quantity, user: currentUser ? (currentUser.name || currentUser.username) : 'Sistema',
     note: fixTextForExcel(note), folio: fixTextForExcel(folio), cliente: fixTextForExcel(cliente),
-    updatedAt: now, ...ledger
+    updatedAt: now, ...(opts.servicio ? { servicio: fixTextForExcel(opts.servicio) } : {}), ...ledger
   });
   if (movimientos.length > 100000) movimientos.length = 100000;
 }
@@ -3571,6 +3591,10 @@ async function exportVentasMaterialExcel() {
 function showSection(name) {
   if (name === 'ventas' && !hasAnyPermission(['purchases.create','purchases.edit']) &&
       hasAnyPermission(['vouchers.create','vouchers.edit'])) name = 'vale-manual';
+  // Se estaba MODIFICANDO un vale y se pasa a VENTA (o al revés): antes eso
+  // creaba un registro NUEVO con el siguiente folio y dejaba el original.
+  if (name === 'ventas' && editingValeManualId !== null && editingValeManualId !== undefined) { promptFolioConversion('vale'); return; }
+  if (name === 'vale-manual' && editingVentaId !== null && editingVentaId !== undefined) { promptFolioConversion('venta'); return; }
   if (!canAccessSection(name)) {
     showToast('No tienes permiso para acceder a esta sección.', 'error'); return;
   }
@@ -3585,18 +3609,18 @@ function showSection(name) {
     archivo:'purchases.view'
   }[name];
   const sectionAlternatives = {
-    inventario: ['inventory.view','inventory.create','inventory.edit','inventory.delete','inventory.import'],
+    inventario: ['inventory.view','inventory.create','inventory.edit','inventory.delete','inventory.import','inventory.lock','services.manage'],
     'vale-inventario': ['vouchers.view','vouchers.create','vouchers.edit','vouchers.delete'],
     ventas: ['purchases.create','purchases.edit'],
     'historial-ventas': ['purchases.view','purchases.edit','purchases.delete','vouchers.view','vouchers.edit','vouchers.delete'],
-    ordenes: ['purchases.view','purchases.create','purchases.edit','purchases.delete'],
+    ordenes: ['purchases.view','purchases.create','purchases.edit','purchases.delete','suppliers.manage','orders.approve'],
     movimientos: ['movements.view','movements.edit'],
     kardex: ['kardex.view','kardex.adjust'],
-    config: ['users.manage','settings.view','settings.connection.edit','backup.view','backup.export','backup.restore','backup.delete'],
+    config: ['users.manage','settings.view','settings.connection.edit','backup.view','backup.export','backup.restore','backup.delete','company.edit'],
     'inv-fisico': ['physical.view','physical.edit'],
     entradas: ['inventory.receive','inventory.receipts.view','inventory.receipts.edit','inventory.receipts.delete'],
     'vale-manual': ['vouchers.view','vouchers.create','vouchers.edit','vouchers.delete'],
-    archivo: ['purchases.view','movements.view','vouchers.view','users.manage']
+    archivo: ['purchases.view','movements.view','vouchers.view','archive.close']
   };
   if (sectionAlternatives[name]) {
     if (!hasAnyPermission(sectionAlternatives[name])) {
@@ -3635,7 +3659,7 @@ function showSection(name) {
   if (name === 'kardex') renderKardex();
   if (name === 'config') renderUsersTable();
   if (name === 'ventas') {
-    if (!editingVentaId) {
+    if (!editingVentaId && convertFromValeId === null) {
       document.getElementById('venta-folio-input').value = currentFolio;
       document.getElementById('venta-fecha').valueAsDate = new Date();
     }
@@ -3644,8 +3668,13 @@ function showSection(name) {
     renderVentaItems();
   }
   if (name === 'vale-manual') {
-    document.getElementById('vale-folio-input').value = currentFolio;
-    document.getElementById('vale-fecha').valueAsDate = new Date();
+    // Al MODIFICAR (o convertir) se conservan el folio y la fecha del registro.
+    // Antes aquí se ponían el folio siguiente y la fecha de hoy, y al guardar
+    // la modificación el vale se quedaba con la fecha de hoy.
+    if ((editingValeManualId === null || editingValeManualId === undefined) && convertFromVentaId === null) {
+      document.getElementById('vale-folio-input').value = currentFolio;
+      document.getElementById('vale-fecha').valueAsDate = new Date();
+    }
     if (!editingValeManualId) ensureValeFirstRow();
     const valeTipo = document.getElementById('vale-tipo');
     if (valeTipo && !valeTipo.value) valeTipo.value = 'COMPRA';
@@ -3758,6 +3787,7 @@ function getInventarioFiltradoOrdenado() {
   const list = products.filter(p => {
     if (!productMatchesPartida(p, partidaQ)) return false;
     if (!productMatchesSearch(p, q)) return false;
+    if (typeof window.svcMatches === 'function' && !window.svcMatches(p)) return false;
     if (f === 'nonzero') return p.cantidad > 0;
     if (f === 'zero') return p.cantidad <= 0;
     if (f === 'lt5') return p.cantidad < 5;
@@ -3799,9 +3829,11 @@ function renderInventario() {
           <button class="btn ${p.bloqueado ? 'btn-success' : 'btn-warning'} btn-sm" data-permission="inventory.lock" onclick="toggleProductLock(${p.id})"><i class="fas ${p.bloqueado ? 'fa-lock-open' : 'fa-lock'}"></i> ${p.bloqueado ? 'Desbloquear' : 'Bloquear'}</button>
         </div>
       </td>
+      <td class="svc-td">${typeof window.svcCellHtml === 'function' ? window.svcCellHtml(p) : esc(p.servicio || '')}</td>
     </tr>
   `).join('');
   applyGranularPermissions();
+  if (typeof window.svcPintarFiltro === 'function') window.svcPintarFiltro();
   renderPagination('inv-pagination', invPage, Math.ceil(list.length/invPerPage), 'setInvPage');
 }
 
@@ -3939,6 +3971,14 @@ function openEntradaModal(id) {
   document.getElementById('entrada-fecha').value = todayISO();
   document.getElementById('entrada-precio').value = Number(p.precio) || 0;
   document.getElementById('entrada-nota').value = 'Entrada de material / compra';
+  const svcSel = document.getElementById('entrada-servicio');
+  if (svcSel && typeof window.svcOptionsHtml === 'function') {
+    svcSel.innerHTML = window.svcOptionsHtml(p.servicio || '');
+    let svcPrev = svcSel.value;
+    svcSel.onchange = () => { if (window.svcHandleSelect(svcSel, svcPrev)) svcPrev = svcSel.value; };
+    const chk = document.getElementById('entrada-servicio-guardar');
+    if (chk) chk.checked = true;
+  }
   openModal('modal-entrada-producto');
   setTimeout(() => document.getElementById('entrada-cantidad')?.focus(), 50);
 }
@@ -3980,8 +4020,12 @@ function saveProductEntry() {
   if (factura) p.factura = factura;
   p.fecha_entrada = fecha;
   p.updatedAt = Date.now();
+  // Servicio (solo pantalla / reporte por servicio; no afecta ventas ni vales)
+  const svcEl = document.getElementById('entrada-servicio');
+  const servicio = svcEl && svcEl.value !== '__nuevo' && typeof window.svcNorm === 'function' ? window.svcNorm(svcEl.value) : '';
+  if (servicio && document.getElementById('entrada-servicio-guardar')?.checked !== false) window.svcAsignar(p, servicio);
 
-  addMov('ENTRADA', p.id, qty, nota, factura, '', { fecha_factura: fecha });
+  addMov('ENTRADA', p.id, qty, nota, factura, '', servicio ? { fecha_factura: fecha, servicio } : { fecha_factura: fecha });
   closeModal('modal-entrada-producto');
   broadcastFullSync();
   renderInventario();
@@ -4118,7 +4162,7 @@ function searchVentaProduct() {
     const blocked = p.bloqueado === true;
     return `<div class="ac-item ${(out || blocked) ? 'out-of-stock' : ''}" onclick="addVentaItem(${p.id})">
       <strong>${esc(p.descripcion)}</strong>${p.contrato ? ` <span class="ac-contract">Contrato: ${esc(p.contrato)}</span>` : ''} ${blocked ? '<span style="font-weight:bold; color:#b91c1c;">[BLOQUEADO]</span>' : (out ? '<span style="font-weight:bold; color:#ef4444;">[AGOTADO]</span>' : '')}<br>
-      <small>${esc(p.clave)}${p.partida ? ` | Partida: ${esc(p.partida)}` : ''} | Unidad: ${esc(p.unidad || 'PIEZA')} | $${fmt(p.precio)} | Stock: ${p.cantidad}${blocked ? ' | NO DISPONIBLE' : ''}</small>
+      <small>${esc(p.clave)}${p.partida ? ` | Partida: ${esc(p.partida)}` : ''} | Unidad: ${esc(p.unidad || 'PIEZA')} | $${fmt(p.precio)} | Stock: ${p.cantidad}${blocked ? ' | NO DISPONIBLE' : ''}</small>${p.servicio && typeof window.svcChip === 'function' ? ` <span class="ac-svc">${window.svcChip(p.servicio)}</span>` : ''}
     </div>`;
   }).join('') + `<div class="ac-item" style="cursor:default; text-align:center; color:#64748b; font-size:0.8rem;">${results.length} resultado(s)</div>`;
   acList.style.display = 'block';
@@ -4199,7 +4243,7 @@ function diagnosticarFoliosMes(folio, fecha) {
 // Un folio puede volver a utilizarse en meses diferentes (por ejemplo,
 // F-010 en enero y nuevamente F-010 en febrero), pero NO puede repetirse
 // dentro del mismo mes. La regla aplica por igual a Venta y Vale Manual.
-function findDuplicateFolioInSameMonth(folio, fecha, recordType = '', recordId = null) {
+function findDuplicateFolioInSameMonth(folio, fecha, recordType = '', recordId = null, alsoExclude = null) {
   const monthKey = getVentaYearMonth(fecha);
   const folioKey = normalizeSearchText(folio).replace(/\s+/g, ' ');
   if (!monthKey || !folioKey) return null;
@@ -4216,6 +4260,8 @@ function findDuplicateFolioInSameMonth(folio, fecha, recordType = '', recordId =
 
     // Al editar, el mismo registro no debe bloquearse a sí mismo.
     if (recordType && v._recordType === recordType && String(v.id) === String(recordId ?? '')) return false;
+    // Al convertir, el registro original (que se va a quitar) tampoco.
+    if (alsoExclude && v._recordType === alsoExclude.type && String(v.id) === String(alsoExclude.id)) return false;
 
     const existingFolioKey = normalizeSearchText(v.folio).replace(/\s+/g, ' ');
     return !!existingFolioKey
@@ -4383,6 +4429,11 @@ async function _saveVentaCore() {
 
   const isEditing = editingVentaId !== null && editingVentaId !== undefined;
   let folio = capturedFolio;
+  // Conversión de un vale manual: se usa SU folio (no se toma uno nuevo).
+  const convVale = (!isEditing && convertFromValeId !== null)
+    ? (valesManuales || []).find(x => String(x.id) === String(convertFromValeId)) : null;
+  if (!isEditing && convertFromValeId !== null && !convVale) { showToast('El vale manual que se estaba convirtiendo ya no existe.', 'error'); endFolioConversionUI(); return; }
+  if (convVale) folio = convVale.folio;
 
   // Primero se validan los materiales/stock; así no se gasta un folio si hay un error.
   const cleanVentaItems = [];
@@ -4410,11 +4461,13 @@ async function _saveVentaCore() {
 
   // Para una compra nueva, si el usuario dejó el folio automático, se reserva
   // antes de validar/guardar. Así el consecutivo no depende del reloj de cada PC.
-  if (!isEditing) {
+  if (!isEditing && !convVale) {
     folio = await prepareFolioForNewVenta(capturedFolio);
     const folioInput = document.getElementById('venta-folio-input');
     if (folioInput) folioInput.value = folio;
   }
+  const valeRelease = convVale ? planValeInventoryRelease(convVale) : null;
+  if (valeRelease && !valeRelease.ok) { showToast('No se puede convertir el vale: ' + valeRelease.message, 'error'); return; }
 
   const ventaYearMonth = getVentaYearMonth(fecha);
   if (!ventaYearMonth) {
@@ -4429,7 +4482,8 @@ async function _saveVentaCore() {
     folio,
     fecha,
     'venta',
-    editingVentaId
+    editingVentaId,
+    convVale ? { type: 'vale', id: convVale.id } : null
   );
 
   if (duplicateFolio) {
@@ -4479,6 +4533,14 @@ async function _saveVentaCore() {
       }
     });
     ventas[oldIndex] = v;
+  } else if (convVale) {
+    // Conversión: la venta toma el lugar del vale con el MISMO folio. El
+    // consecutivo no avanza y el vale original se quita (su material regresa
+    // al Inventario Vale / Donación).
+    ventas.unshift(v);
+    valeRelease.apply(`Vale manual ${convVale.folio} convertido a venta`);
+    valesManuales = valesManuales.filter(x => String(x.id) !== String(convVale.id));
+    markDeleted(deletedValesManuales, convVale.id);
   } else {
     ventas.unshift(v);
     // El folio siguiente siempre se calcula a partir del folio realmente
@@ -4522,7 +4584,7 @@ async function _saveVentaCore() {
   }
 
   clearVenta();
-  if (!isEditing && wasManualFolioOverride) {
+  if (!isEditing && !convVale && wasManualFolioOverride) {
     folioManualOverrideActive = false;
     await idbSetMeta('folio_manual_override', false);
   }
@@ -4533,6 +4595,9 @@ async function _saveVentaCore() {
 
   // Deja constancia del último folio utilizado por esta cuenta. El registro
   // vive en la ruta compartida para que también se vea desde el otro almacén.
+  if (convVale && typeof window.almRemoveFolioUse === 'function') {
+    try { await window.almRemoveFolioUse(convVale.folio, 'Vale manual', convVale.id); } catch (e) {}
+  }
   if (typeof window.almRegisterFolioUse === 'function') {
     if (!isEditing) {
       window.almRegisterFolioUse(folio, 'Venta', v.id, v.fecha);
@@ -4549,7 +4614,7 @@ async function _saveVentaCore() {
 
   renderDashboard();
   renderHistorialVentas();
-  showToast(isEditing ? 'Registro modificado' : 'Compra registrada y sincronizada');
+  showToast(isEditing ? 'Registro modificado' : (convVale ? `Vale manual ${folio} convertido en VENTA con el mismo folio` : 'Compra registrada y sincronizada'));
   viewVenta(v.id);
 
   // Firebase continúa en segundo plano para que la opción de imprimir aparezca
@@ -6401,7 +6466,7 @@ function buildF361LegacyExcel(v) {
   <h2>COMPRA Pro</h2>
   <h3>Mario Alberto Chable García</h3>
   <p>Lic. en Informática · Desarrollador de software</p>
-  <span class="dev-version">VERSIÓN 3.1.0 · 2026</span>
+  <span class="dev-version">VERSIÓN 3.3.0 · 2026</span>
   <div class="dev-feature-grid">
     <span>📦 Inventario</span>
     <span>🧾 Compras</span>
@@ -6747,6 +6812,7 @@ async function exportF361Batch() {
 }
 
 function viewVenta(id, archivedObj) {
+  if (!hasAnyPermission(['purchases.view','purchases.edit','purchases.delete'])) { showToast('No tienes permiso para consultar compras.', 'error'); return; }
   const v = archivedObj || ventas.find(x => x.id === id);
   if (!v) { showToast('Compra no encontrada', 'error'); return; }
   currentViewingVenta = v;
@@ -6952,8 +7018,145 @@ function fallbackCopyText(text) {
   showToast('¡Copiado al portapapeles!');
 }
 
+// ---------- Conversión VALE MANUAL ⇄ VENTA con el mismo folio ----------
+function promptFolioConversion(from) {
+  const isVale = from === 'vale';
+  const rec = isVale
+    ? (valesManuales || []).find(x => String(x.id) === String(editingValeManualId))
+    : (ventas || []).find(x => String(x.id) === String(editingVentaId));
+  const folio = rec ? rec.folio : '';
+  const destino = isVale ? 'VENTA' : 'VALE MANUAL';
+  const origen = isVale ? 'vale manual' : 'venta';
+  let m = document.getElementById('conv-modal');
+  if (m) m.remove();
+  m = document.createElement('div');
+  m.id = 'conv-modal';
+  m.style.cssText = 'position:fixed;inset:0;z-index:99995;background:rgba(11,37,69,.55);display:flex;align-items:center;justify-content:center';
+  m.innerHTML = '<div style="background:var(--card-bg,#fff);color:var(--text,#0f172a);border-radius:16px;padding:22px 24px;max-width:460px;width:calc(100% - 32px);box-shadow:0 20px 50px rgba(0,0,0,.3)">' +
+    '<h3 style="margin:0 0 8px;font-size:1.05rem"><i class="fas fa-right-left"></i> Cambiar a ' + destino + '</h3>' +
+    '<p style="margin:0 0 16px;font-size:.92rem;line-height:1.45">Estás modificando el ' + origen + ' <b>' + esc(folio) + '</b>. ¿Quieres convertirlo en <b>' + destino + '</b>?<br><br>Se conservan el <b>mismo folio (' + esc(folio) + ')</b> y la misma fecha; el ' + origen + ' original se quita y ' + (isVale ? 'su material regresa al Inventario Vale / Donación.' : 'su material regresa al inventario (queda en el Kardex).') + '</p>' +
+    '<div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end">' +
+    '<button class="btn btn-outline" data-c="stay">Seguir modificando</button>' +
+    '<button class="btn btn-outline" data-c="discard">Salir sin convertir</button>' +
+    '<button class="btn btn-primary" data-c="convert"><i class="fas fa-right-left"></i> Convertir a ' + destino + '</button></div></div>';
+  document.body.appendChild(m);
+  m.querySelectorAll('[data-c]').forEach(b => b.onclick = () => {
+    const c = b.dataset.c;
+    m.remove();
+    if (c === 'stay') return;
+    if (c === 'discard') {
+      if (isVale) clearValeManual(); else clearVenta();
+      window.showSection(isVale ? 'ventas' : 'vale-manual');
+      return;
+    }
+    if (isVale) beginValeToVentaConversion(rec); else beginVentaToValeConversion(rec);
+  });
+}
+function setConversionBanner(sectionId, html) {
+  const sec = document.getElementById(sectionId);
+  let b = document.getElementById('conv-banner-' + sectionId);
+  if (!html) { if (b) b.remove(); return; }
+  if (!sec) return;
+  if (!b) {
+    b = document.createElement('div');
+    b.id = 'conv-banner-' + sectionId;
+    b.style.cssText = 'margin:0 0 12px;padding:10px 14px;border-radius:12px;background:#fff7ed;border:1px solid #fdba74;color:#7c2d12;font-size:.9rem;display:flex;gap:10px;align-items:center;flex-wrap:wrap';
+    sec.insertBefore(b, sec.firstChild);
+  }
+  b.innerHTML = html;
+}
+function beginValeToVentaConversion(vale) {
+  if (!vale) return;
+  if (!hasAnyPermission(['purchases.create'])) { showToast('No tienes permiso para registrar ventas.', 'error'); return; }
+  editingValeManualId = null;
+  convertFromValeId = vale.id;
+  ventaItems = [];
+  let sinMaterial = 0;
+  (vale.items || []).forEach(i => {
+    const clave = normalizeSearchText(i.clave || '');
+    const p = clave ? products.find(x => normalizeSearchText(x.clave || '') === clave && !x.bloqueado) : null;
+    if (!p) { sinMaterial++; return; }
+    ventaItems.push({ productId: p.id, clave: p.clave, partida: p.partida || '', contrato: p.contrato || '', descripcion: p.descripcion, unidad: p.unidad || 'PIEZA', precio: Number(p.precio) || 0, cantidad: Number(i.cantidad) || 1 });
+  });
+  const fi = document.getElementById('venta-folio-input');
+  if (fi) { fi.value = vale.folio || ''; fi.readOnly = true; }
+  const fe = document.getElementById('venta-fecha'); if (fe) fe.value = vale.fecha || fe.value;
+  const cl = document.getElementById('venta-cliente'); if (cl) cl.value = vale.departamento || '';
+  const co = document.getElementById('venta-compra'); if (co) co.value = vale.trabajador || '';
+  const btn = document.getElementById('venta-save-btn');
+  window.showSection('ventas');
+  if (btn) btn.innerHTML = '<i class="fas fa-save"></i> Guardar como VENTA (folio ' + esc(vale.folio) + ')';
+  setConversionBanner('section-ventas', '<i class="fas fa-right-left"></i><span>Convirtiendo el vale manual <b>' + esc(vale.folio) + '</b> en VENTA: se conservan el folio y la fecha.' + (sinMaterial ? ' ' + sinMaterial + ' renglón(es) del vale no están en el inventario: agrégalos desde la búsqueda.' : '') + '</span><button class="btn btn-outline btn-sm" onclick="cancelFolioConversion()">Cancelar conversión</button>');
+}
+function beginVentaToValeConversion(venta) {
+  if (!venta) return;
+  if (!hasAnyPermission(['vouchers.create'])) { showToast('No tienes permiso para registrar vales manuales.', 'error'); return; }
+  editingVentaId = null;
+  ventaItems = [];
+  convertFromVentaId = venta.id;
+  window._valeDraftItems = (venta.items || []).map(i => ({ ...createBlankValeManualItem(), clave: i.clave || '', descripcion: i.descripcion || '', unidad: i.unidad || 'PIEZA', cantidad: Number(i.cantidad) || 1, precio: Number(i.precio) || 0 }));
+  if (!window._valeDraftItems.length) window._valeDraftItems = [createBlankValeManualItem()];
+  const fi = document.getElementById('vale-folio-input');
+  if (fi) { fi.value = venta.folio || ''; fi.readOnly = true; }
+  const fe = document.getElementById('vale-fecha'); if (fe) fe.value = venta.fecha || fe.value;
+  const de = document.getElementById('vale-departamento'); if (de) de.value = venta.cliente || '';
+  const tr = document.getElementById('vale-trabajador'); if (tr) tr.value = venta.compra || '';
+  window.showSection('vale-manual');
+  const btn = document.getElementById('vale-manual-save-btn');
+  if (btn) btn.innerHTML = '<i class="fas fa-save"></i> Guardar como VALE MANUAL (folio ' + esc(venta.folio) + ')';
+  setConversionBanner('section-vale-manual', '<i class="fas fa-right-left"></i><span>Convirtiendo la venta <b>' + esc(venta.folio) + '</b> en VALE MANUAL: se conservan el folio y la fecha. Completa el cargo y el tipo de vale.</span><button class="btn btn-outline btn-sm" onclick="cancelFolioConversion()">Cancelar conversión</button>');
+}
+function endFolioConversionUI() {
+  convertFromValeId = null;
+  convertFromVentaId = null;
+  ['venta-folio-input', 'vale-folio-input'].forEach(id => { const el = document.getElementById(id); if (el) el.readOnly = false; });
+  setConversionBanner('section-ventas', '');
+  setConversionBanner('section-vale-manual', '');
+}
+function cancelFolioConversion() {
+  const wasVale = convertFromValeId !== null;
+  endFolioConversionUI();
+  if (wasVale) clearVenta(); else clearValeManual();
+  showToast('Conversión cancelada; el registro original no cambió.', 'warning');
+}
+window.cancelFolioConversion = cancelFolioConversion;
+// Devuelve al Inventario Vale / Donación lo que descontó un vale (sin guardar).
+function planValeInventoryRelease(v) {
+  if (!v || v.inventarioAfectado !== true) return { ok: true, apply() {} };
+  const restore = aggregateValeInventoryItems(v.items || []);
+  if (!restore.ok) return { ok: false, message: `Falta en Inventario Vale / Donación el material "${restore.missing?.descripcion || restore.missing?.clave || 'sin descripción'}".` };
+  for (const [invId] of restore.quantities) {
+    if (!valesInventario.find(x => String(x.id) === String(invId))) return { ok: false, message: 'Uno de los materiales del vale ya no existe en Inventario Vale / Donación.' };
+  }
+  return { ok: true, apply(motivo) {
+    for (const [invId, qty] of restore.quantities) {
+      const inv = valesInventario.find(x => String(x.id) === String(invId));
+      inv.existencia = (Number(inv.existencia) || 0) + qty;
+      inv.updatedAt = Date.now();
+      inv.ultima_entrada = { cantidad: qty, fecha: todayISO(), motivo };
+    }
+  } };
+}
+// Quita una venta devolviendo su material al inventario (con su movimiento de Kardex).
+function removeVentaRestoringStock(v, motivo) {
+  const now = Date.now();
+  (v.items || []).forEach(i => {
+    const p = products.find(x => String(x.id) === String(i.productId));
+    if (!p) return;
+    p.cantidad = (Number(p.cantidad) || 0) + (Number(i.cantidad) || 0);
+    p.updatedAt = now;
+    const salidaOriginal = movimientos.find(m => m.kardexVersion === 1 && String(m.productId) === String(p.id) && String(m.folio) === String(v.folio) && getMovementTypeLabel(m.type) === 'SALIDA');
+    const costo = salidaOriginal && Number.isFinite(Number(salidaOriginal.unitCost)) ? Number(salidaOriginal.unitCost) : calculateKardexProductState(p.id).averageCost;
+    addMov('ENTRADA', p.id, i.cantidad, motivo, v.folio, v.cliente, { unitCost: costo, kardexSource: 'REVERSA_CANCELACION' });
+  });
+  ventas = ventas.filter(x => String(x.id) !== String(v.id));
+  markDeleted(deletedVentas, v.id);
+}
+
 function editVenta(id) {
   if (!requirePermission('purchases.edit')) return;
+  // Si había otra modificación o conversión a medias, se descarta.
+  clearValeManual(); endFolioConversionUI();
   const v = ventas.find(x => String(x.id) === String(id));
   if (!v) { showToast('Compra no encontrada', 'error'); return; }
   editingVentaId = v.id; ventaItems = JSON.parse(JSON.stringify(v.items || []));
@@ -7693,6 +7896,7 @@ function removeValeManualItem(idx) {
 
 function editValeManual(id) {
   if (!requirePermission('vouchers.edit')) return;
+  clearVenta(); endFolioConversionUI();
   const v = (Array.isArray(valesManuales) ? valesManuales : []).find(x => String(x.id) === String(id));
   if (!v) { showToast('Vale manual no encontrado', 'error'); return; }
   editingValeManualId = v.id;
@@ -7802,6 +8006,7 @@ function getValeTipo() {
 function clearValeManual() {
   window._valeDraftItems = [createBlankValeManualItem()];
   editingValeManualId = null;
+  if (convertFromVentaId !== null) endFolioConversionUI();
   const fields = ['vale-trabajador', 'vale-departamento', 'vale-cargo', 'vale-otro-concepto'];
   fields.forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
   const btn = document.getElementById('vale-manual-save-btn');
@@ -7924,6 +8129,10 @@ async function _saveValeManualCore() {
   const total = items.reduce((sum, i) => sum + i.cantidad * i.precio, 0);
   const wasManualFolioOverride = !!folioManualOverrideActive;
   const isEditing = editingValeManualId !== null && editingValeManualId !== undefined;
+  // Conversión de una venta: se usa SU folio (no se toma uno nuevo).
+  const convVenta = (!isEditing && convertFromVentaId !== null)
+    ? (ventas || []).find(x => String(x.id) === String(convertFromVentaId)) : null;
+  if (!isEditing && convertFromVentaId !== null && !convVenta) { showToast('La venta que se estaba convirtiendo ya no existe.', 'error'); endFolioConversionUI(); return; }
   const oldValeForInventory = isEditing ? valesManuales.find(x => String(x.id) === String(editingValeManualId)) : null;
   const oldValeItemsForInventory = oldValeForInventory?.items || [];
   const oldInventoryApplied = oldValeForInventory?.inventarioAfectado === true;
@@ -7958,15 +8167,19 @@ async function _saveValeManualCore() {
       return;
     }
   } else {
-    const reservedValeFolio = wasManualFolioOverride
-      ? fixTextForExcel(currentFolio)
-      : await reserveSharedFolioWithTimeout(currentFolio, 5000);
-    folio = reservedValeFolio || buildFolioFromNumber(
-      Math.max(1, getFolioNumber(currentFolio)),
-      currentFolio
-    );
+    if (convVenta) {
+      folio = convVenta.folio;
+    } else {
+      const reservedValeFolio = wasManualFolioOverride
+        ? fixTextForExcel(currentFolio)
+        : await reserveSharedFolioWithTimeout(currentFolio, 5000);
+      folio = reservedValeFolio || buildFolioFromNumber(
+        Math.max(1, getFolioNumber(currentFolio)),
+        currentFolio
+      );
+    }
 
-    const duplicateVale = findDuplicateFolioInSameMonth(folio, fecha, 'vale', null);
+    const duplicateVale = findDuplicateFolioInSameMonth(folio, fecha, 'vale', null, convVenta ? { type: 'venta', id: convVenta.id } : null);
     if (duplicateVale) {
       showToast(
         `El folio ${folio} ya existe en ${getVentaYearMonth(fecha)} (${duplicateVale.fecha}). En otro mes sí puede repetirse.`,
@@ -8004,6 +8217,12 @@ async function _saveValeManualCore() {
     if (idx >= 0) valesManuales[idx] = vale;
     else { showToast('Vale manual no encontrado', 'error'); return; }
     editingValeManualId = null;
+  } else if (convVenta) {
+    // Conversión: el vale toma el lugar de la venta con el MISMO folio. El
+    // consecutivo no avanza; la venta se quita y su material regresa al
+    // inventario con su movimiento en el Kardex.
+    valesManuales.unshift(vale);
+    removeVentaRestoringStock(convVenta, `Venta ${convVenta.folio} convertida a vale manual`);
   } else {
     valesManuales.unshift(vale);
     // Mantener el mayor consecutivo si otra PC reservó números en paralelo.
@@ -8022,7 +8241,7 @@ async function _saveValeManualCore() {
   if (folioVal) folioVal.textContent = currentFolio;
 
   window._valeDraftItems = [];
-  if (!isEditing && wasManualFolioOverride) {
+  if (!isEditing && !convVenta && wasManualFolioOverride) {
     folioManualOverrideActive = false;
     await idbSetMeta('folio_manual_override', false);
   }
@@ -8032,13 +8251,16 @@ async function _saveValeManualCore() {
   // esperar al usuario después de finalizar el vale.
   await saveLocalData();
 
+  if (convVenta && typeof window.almRemoveFolioUse === 'function') {
+    try { await window.almRemoveFolioUse(convVenta.folio, 'Venta', convVenta.id); } catch (e) {}
+  }
   if (typeof window.almRegisterFolioUse === 'function') {
     window.almRegisterFolioUse(folio, 'Vale manual', vale.id, vale.fecha);
   }
 
   clearValeManual();
   renderHistorialVentas();
-  showToast(isEditing ? `Vale manual ${folio} modificado correctamente` : `Vale manual ${folio} guardado. Siguiente folio: ${currentFolio}`);
+  showToast(isEditing ? `Vale manual ${folio} modificado correctamente` : (convVenta ? `Venta ${folio} convertida en VALE MANUAL con el mismo folio` : `Vale manual ${folio} guardado. Siguiente folio: ${currentFolio}`));
 
   // Igual que en Venta normal: después de guardar, el usuario decide si
   // quiere abrir o guardar el Excel del folio recién creado.
@@ -8177,6 +8399,7 @@ function updateVentaQty(idx, val) {
 function clearVenta() {
   ventaItems = [];
   editingVentaId = null;
+  if (convertFromValeId !== null) endFolioConversionUI();
   document.getElementById('venta-cliente').value = '';
   document.getElementById('venta-compra').value = '';
   document.getElementById('venta-search-prod').value = '';
@@ -8405,7 +8628,8 @@ const REPORT_DESCRIPTIONS = {
   zero: 'Exporta unicamente productos cuya existencia actual sea igual o menor que cero.',
   critical: 'Exporta productos con existencia actual entre 1 y 5 unidades.',
   'no-sales': 'Muestra productos que no registraron compras dentro del periodo seleccionado.',
-  entries: 'Exporta entradas de inventario, factura, fecha, producto, unidad, cantidad y motivo.'
+  entries: 'Exporta entradas de inventario, factura, fecha, producto, unidad, cantidad y motivo.',
+  servicio: 'Inventario agrupado por servicio (Curación, Laboratorio, CEYE…): hoja de resumen, hoja con todos y una hoja por servicio. Si en Inventario tiene elegido un servicio, solo exporta ese. No usa las fechas.'
 };
 
 function updateReportPreview() {
@@ -8866,6 +9090,9 @@ async function exportSelectedReport() {
   } else if (type === 'entries') {
     sheets = [sheetEntries];
     filename = `COMPRA_historial_entradas_${stamp}.xlsx`;
+  } else if (type === 'servicio' && typeof window.svcReportSheets === 'function') {
+    sheets = window.svcReportSheets();
+    filename = `COMPRA_inventario_por_servicio_${stamp}.xlsx`;
   }
 
   try {

@@ -169,11 +169,11 @@ html:not([data-theme=dark]) .venta-empty{color:#64748b!important}
 #cloud-status-text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:240px;display:inline-block;vertical-align:middle}
 
 /* inventario: botones de acción compactos; se acomodan 2 por renglón si hay espacio */
-#inv-tbody td:last-child > div{display:flex!important;flex-wrap:wrap;gap:4px!important}
-#inv-tbody td:last-child > div .btn{flex:1 1 calc(50% - 2px);min-width:0;overflow:hidden;text-overflow:ellipsis;justify-content:center;white-space:nowrap;padding:4px 5px!important;font-size:.7rem!important;min-height:0;line-height:1.3}
-#inv-tbody td:last-child > div .btn i{margin-right:3px}
+#inv-tbody td:nth-child(7) > div{display:flex!important;flex-wrap:wrap;gap:4px!important}
+#inv-tbody td:nth-child(7) > div .btn{flex:1 1 calc(50% - 2px);min-width:0;overflow:hidden;text-overflow:ellipsis;justify-content:center;white-space:nowrap;padding:4px 5px!important;font-size:.7rem!important;min-height:0;line-height:1.3}
+#inv-tbody td:nth-child(7) > div .btn i{margin-right:3px}
 .wr-btn kbd{white-space:nowrap}
-@media (max-width:720px){#inv-tbody td:last-child{min-width:0}}
+@media (max-width:720px){#inv-tbody td:nth-child(7){min-width:0}}
 /* reparto de columnas del inventario: más espacio a Acciones y Estado */
 @media (min-width:721px){
   .inventario-table th:nth-child(1),.inventario-table td:nth-child(1){width:16%}
@@ -214,7 +214,7 @@ html:not([data-theme=dark]) .venta-empty{color:#64748b!important}
   .inventario-table td:nth-child(4)::before{content:'Precio: ';color:var(--text-light,#64748b);font-weight:600}
   .inventario-table td:nth-child(5)::before{content:'Stock: ';color:var(--text-light,#64748b);font-weight:600}
   .inventario-table td:nth-child(7){flex:1 1 100%;margin-top:4px}
-  #inv-tbody td:last-child > div .btn{flex:1 1 calc(50% - 4px);font-size:.8rem!important;padding:8px!important}
+  #inv-tbody td:nth-child(7) > div .btn{flex:1 1 calc(50% - 4px);font-size:.8rem!important;padding:8px!important}
 }
 
 /* ===== Kardex compacto (cabe en la ventana sin deslizar a los lados) ===== */
@@ -277,3 +277,40 @@ html[data-theme=dark] .kx-card .d b{color:#e2e8f0}
 #kardex-admin-tools .btn{padding:6px 12px!important;font-size:.8rem!important}
 #kardex-count{font-size:.72rem!important}
 @media (max-width:1100px){#section-kardex .toolbar .search-box{flex-basis:100%!important}}
+
+/* ===== Servicio (última columna del inventario, después de Acciones) ===== */
+@media (min-width:721px){
+  .inventario-table th:nth-child(1),.inventario-table td:nth-child(1){width:13%}
+  .inventario-table th:nth-child(2),.inventario-table td:nth-child(2){width:24%}
+  .inventario-table th:nth-child(3),.inventario-table td:nth-child(3){width:8%}
+  .inventario-table th:nth-child(4),.inventario-table td:nth-child(4){width:8%}
+  .inventario-table th:nth-child(5),.inventario-table td:nth-child(5){width:6%}
+  .inventario-table th:nth-child(6),.inventario-table td:nth-child(6){width:11%}
+  .inventario-table th:nth-child(7),.inventario-table td:nth-child(7){width:19%}
+  .inventario-table th:nth-child(8),.inventario-table td:nth-child(8){width:11%;padding-left:6px!important;padding-right:6px!important}
+}
+.svc-chip{display:inline-block;max-width:100%;padding:4px 7px;border-radius:999px;font-size:.66rem;font-weight:800;letter-spacing:.01em;line-height:1.25;white-space:normal;overflow-wrap:break-word;text-align:center;vertical-align:middle}
+.svc-chip.svc-none{background:transparent;color:#94a3b8;border:1px dashed #cbd5e1;font-weight:600}
+.svc-cell-btn{background:none;border:0;padding:0;margin:0;cursor:pointer;max-width:100%;font:inherit;border-radius:999px}
+.svc-cell-btn:hover .svc-chip{box-shadow:0 0 0 2px rgba(37,99,235,.35)}
+.svc-cell-btn:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+@media (min-width:721px){#inv-servicio-filter{max-width:190px}}
+.svc-quick-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:-4px 0 12px}
+.svc-quick-label{font-size:.78rem;font-weight:700;color:var(--text-light,#64748b);margin-right:2px}
+.svc-quick{border:1px solid var(--line,#e2e8f0);background:transparent;color:inherit;border-radius:999px;padding:4px 10px;font-size:.74rem;font-weight:700;cursor:pointer;line-height:1.3}
+.svc-quick b{font-weight:800;opacity:.75;margin-left:2px}
+.svc-quick.svc-admin{border-style:dashed;margin-left:auto}
+.svc-check{display:flex!important;align-items:center;gap:6px;margin-top:6px;font-weight:500!important;font-size:.82rem}
+.svc-check input{width:auto!important;margin:0}
+@media (max-width:720px){
+  .inventario-table td:nth-child(8){flex:0 0 auto}
+  .svc-quick.svc-admin{margin-left:0}
+}
+/* pantallas medianas (laptop chica): sin iconos en los botones de Acciones y en Estado, para que el texto quepa completo */
+@media (min-width:721px) and (max-width:1340px){
+  #inv-tbody td:nth-child(7) > div .btn i{display:none}
+  .inventario-table td:nth-child(6) .badge i{display:none}
+}
+/* servicio en los resultados de búsqueda de la venta (solo visual) */
+.ac-svc{display:inline-block;margin-left:8px;vertical-align:middle}
+.ac-svc .svc-chip{font-size:.7rem;padding:3px 9px}

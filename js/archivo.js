@@ -23,7 +23,11 @@
   function alm() { try { return typeof almacenActivo === 'function' ? almacenActivo() : 'ALM1'; } catch (e) { return 'ALM1'; } }
   function basePath() { return alm() === 'ALM1' ? 'compraPro/ext/' + room() + '/archivo' : 'compraPro/almacenes/' + room() + '/' + alm() + '/archivo'; }
   function aref(sub) { return firebaseDB.ref(basePath() + (sub ? '/' + sub : '')); }
-  function canClose() { try { return !!currentUser && (currentUser.role === 'master' || userHasPermission('users.manage')); } catch (e) { return false; } }
+  function canClose() { try { return !!currentUser && (currentUser.role === 'master' || userHasPermission('archive.close')); } catch (e) { return false; } }
+  function hp(k) { try { return typeof hasAnyPermission === 'function' && hasAnyPermission(k); } catch (e) { return false; } }
+  /* Cada pestaña del archivo solo con su permiso de consulta (o el cierre de año, que lo ve todo) */
+  var TAB_PERM = { ventas: ['purchases.view', 'purchases.edit', 'purchases.delete'], valesManuales: ['vouchers.view', 'vouchers.edit', 'vouchers.delete'], movimientos: ['movements.view', 'movements.edit'] };
+  function canTab(t) { return canClose() || hp(TAB_PERM[t] || []); }
   function isOnline() { try { return !!(firebaseReady && firebaseDB && firebaseConnectionIsUp && firebaseRoomRef); } catch (e) { return false; } }
   function dateMs(col, it) { return window.compraRecordDateMs ? window.compraRecordDateMs(col, it) : 0; }
   function yearOf(col, it) { var t = dateMs(col, it); return t ? new Date(t).getFullYear() : 0; }
@@ -40,7 +44,7 @@
   function mkUI() {
     var nav = $('#sidebar nav');
     if (nav && !$('#nav-archivo')) {
-      nav.insertAdjacentHTML('beforeend', '<a onclick="showSection(\'archivo\')" id="nav-archivo" data-permission="purchases.view|movements.view|vouchers.view|users.manage"><i class="fas fa-box-archive"></i><span>Archivo histórico</span></a>');
+      nav.insertAdjacentHTML('beforeend', '<a onclick="showSection(\'archivo\')" id="nav-archivo" data-permission="purchases.view|movements.view|vouchers.view|archive.close"><i class="fas fa-box-archive"></i><span>Archivo histórico</span></a>');
     }
     var c = $('#content');
     if (c && !$('#section-archivo')) {
@@ -150,13 +154,14 @@
     h += '</div>';
 
     if (st.data) {
-      var tabs = [['ventas', 'Compras', st.data.ventas.length], ['valesManuales', 'Vales manuales', st.data.valesManuales.length], ['movimientos', 'Movimientos', st.data.movimientos.length]];
+      var tabs = [['ventas', 'Compras', st.data.ventas.length], ['valesManuales', 'Vales manuales', st.data.valesManuales.length], ['movimientos', 'Movimientos', st.data.movimientos.length]].filter(function (t) { return canTab(t[0]); });
+      if (!canTab(st.tab) && tabs.length) st.tab = tabs[0][0];
       h += '<div class="net-box" style="margin-bottom:14px"><div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between">' +
         '<div class="net-box-title" style="margin:0">Año ' + st.anio + '</div>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap"><input id="arc-q" type="search" placeholder="Buscar folio, clave, descripción, solicitante…" value="' + esc(st.q) + '" style="min-width:260px;padding:8px 10px;border-radius:8px;border:1px solid var(--border,#cbd5e1)">' +
-        '<button class="btn btn-outline" id="arc-xls"><i class="fas fa-file-excel"></i> Exportar a Excel</button></div></div>' +
+        (hp(['reports.export']) ? '<button class="btn btn-outline" id="arc-xls"><i class="fas fa-file-excel"></i> Exportar a Excel</button>' : '') + '</div></div>' +
         '<div style="display:flex;gap:6px;margin:12px 0">' + tabs.map(function (t) { return '<button class="btn ' + (st.tab === t[0] ? 'btn-primary' : 'btn-outline') + ' btn-sm" data-tab="' + t[0] + '">' + t[1] + ' (' + t[2] + ')</button>'; }).join('') + '</div>' +
-        '<div class="table-responsive" id="arc-table">' + tableHtml(st.tab) + '</div></div>';
+        '<div class="table-responsive" id="arc-table">' + (canTab(st.tab) ? tableHtml(st.tab) : '') + '</div></div>';
     }
 
     // Cierre de año (solo administradores)
@@ -203,6 +208,7 @@
   /* ---------- Exportar ---------- */
   async function exportExcel() {
     if (!st.data) return;
+    if (!hp(['reports.export']) || !canTab(st.tab)) { T('No tienes permiso para exportar.', 'error'); return; }
     var tab = st.tab, rows = rowsFor(tab);
     var name = 'Archivo_' + st.anio + '_' + (tab === 'ventas' ? 'Compras' : tab === 'valesManuales' ? 'Vales' : 'Movimientos') + '.xlsx';
     var head, data;
@@ -243,7 +249,7 @@
   }
   async function cerrarAnio(anio) {
     if (st.busy) return;
-    if (!canClose()) { T('Solo MASTER o un administrador puede cerrar un año.', 'error'); return; }
+    if (!canClose()) { T('Necesitas el permiso «Cierre de año».', 'error'); return; }
     if (!isOnline()) { T('Para cerrar un año se necesita internet.', 'error'); return; }
     var hasta = new Date(anio + 1, 0, 1).getTime();
     var c = window.compraCorte();

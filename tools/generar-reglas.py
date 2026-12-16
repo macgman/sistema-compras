@@ -28,15 +28,19 @@ CODES = {
   'reports.export': 'rx', 'reports.materials.view': 'rm', 'folios.print': 'fp', 'folios.edit': 'fe', 'labels.print': 'lp',
   'users.manage': 'um', 'settings.view': 'sv', 'settings.connection.edit': 'sc', 'company.edit': 'co',
   'backup.view': 'bv', 'backup.export': 'bx', 'backup.restore': 'br', 'backup.delete': 'bd', 'system.reset': 'zz',
+  # Versión 3 (15/12/2026)
+  'orders.approve': 'oa', 'services.manage': 'sx', 'archive.close': 'ac',
 }
 
 # ---- Qué permisos pueden escribir cada parte (deben coincidir con DATA_WRITE_PERMISSIONS de js/app.js)
 INVENTARIO = ['inventory.create', 'inventory.edit', 'inventory.delete', 'inventory.import', 'inventory.lock',
               'inventory.receive', 'inventory.receipts.edit', 'inventory.receipts.delete',
               'physical.edit', 'kardex.adjust', 'movements.edit',
-              'purchases.create', 'purchases.edit', 'purchases.delete', 'backup.restore']
-VALES = ['vouchers.create', 'vouchers.edit', 'vouchers.delete', 'backup.restore']
-COMPRAS = ['purchases.create', 'purchases.edit', 'purchases.delete', 'backup.restore']
+              'purchases.create', 'purchases.edit', 'purchases.delete', 'backup.restore', 'archive.close']
+VALES = ['vouchers.create', 'vouchers.edit', 'vouchers.delete', 'backup.restore', 'archive.close']
+COMPRAS = ['purchases.create', 'purchases.edit', 'purchases.delete', 'backup.restore', 'archive.close']
+# Cierre de año: corte y archivo (también quien gestiona usuarios, como antes)
+ARCHIVO = ['users.manage', 'archive.close']
 FOLIO = ['purchases.create', 'purchases.edit', 'purchases.delete', 'vouchers.create', 'vouchers.edit', 'vouchers.delete',
          'folios.edit', 'inventory.receive', 'inventory.receipts.edit', 'inventory.receipts.delete', 'backup.restore']
 USUARIOS = ['users.manage']
@@ -48,14 +52,17 @@ DATA = {
   'valesInventario': VALES, 'deletedValesInventario': VALES,
   'currentFolio': FOLIO, 'currentFolioUpdatedAt': FOLIO, 'folioSequence': FOLIO,
   'users': USUARIOS, 'deletedUsers': USUARIOS,
+  'corte': ARCHIVO,
 }
 EXT = {
   'stockMin': ['stock.min.edit'], 'cfg': ['stock.min.edit'],
   'prov': ['suppliers.manage'],
-  'oc': ['purchases.create', 'purchases.edit', 'purchases.delete'],
+  'oc': ['purchases.create', 'purchases.edit', 'purchases.delete', 'orders.approve'],
   'entradas': ['inventory.receive', 'inventory.receipts.edit', 'inventory.receipts.delete'],
   'empresa': ['company.edit'],
   'etiquetas': ['labels.print'],
+  'servicios': ['services.manage', 'users.manage'],
+  'archivo': ARCHIVO,
 }
 
 LIC = ("(auth.token.role === 'master' || (root.child('compraPro/licenciaEstado').child($room).child('activa').val() === true && "
@@ -111,6 +118,7 @@ rules = {'rules': {
         '.read': ALMX,
         'main': room_like(ALMX),
         'ext': ext_like(ALMX),
+        'archivo': {'.write': w(ALMX, ARCHIVO)},
         '$otro': {'.write': w(ALMX, USUARIOS)},
     }}},
     'shared': {'$room': {'folio': {
