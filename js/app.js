@@ -1698,6 +1698,40 @@ function waitFirstCloudSync(ms) {
 }
 window.waitFirstCloudSync = waitFirstCloudSync;
 
+// -------------------------------------------------------------
+// ENTRADA RÁPIDA: ¿la copia de este equipo ya es lo más reciente?
+// Cada escritura en Firebase cambia el sello de la sala (meta, folioState y la
+// secuencia de folios). Aquí se recuerda el último sello que este equipo ya
+// tiene guardado. Al entrar se leen solo esos tres datos (unos bytes): si son
+// iguales, no hace falta esperar la descarga completa y se entra de inmediato;
+// la verificación completa sigue corriendo en segundo plano.
+// -------------------------------------------------------------
+const cloudSeenKey = (path) => STORAGE_PREFIX + 'cloud_seen_' + path;
+function cloudRemoteStamp(meta, folioState, seq) {
+  const m = meta || {}, f = folioState || {};
+  return JSON.stringify([Number(m.writtenAt) || 0, String(m.clientId || ''), Number(f.writtenAt) || 0, Number(f.updatedAt) || 0, seq === undefined || seq === null ? '' : String(seq)]);
+}
+let _appliedStamp = '', _appliedStampPath = '', _savesRunning = 0;
+function persistSeenStamp() {
+  // Solo cuando todo lo recibido ya quedó guardado en este equipo.
+  if (!_appliedStamp || !_appliedStampPath || _savesRunning || _liveFlushTimer || window.__almSwapping) return;
+  try { localStorage.setItem(cloudSeenKey(_appliedStampPath), _appliedStamp); } catch (e) {}
+}
+function noteAppliedStamp(remote) {
+  if (!remote) return;
+  _appliedStamp = cloudRemoteStamp(remote.meta, remote.folioState, remote.data && remote.data.folioSequence);
+  _appliedStampPath = firebaseListeningPath;
+  persistSeenStamp();
+}
+async function cloudLocalIsCurrent(roomPath) {
+  let saved = '';
+  try { saved = localStorage.getItem(cloudSeenKey(roomPath)) || ''; } catch (e) {}
+  if (!saved || !(products.length || movimientos.length)) return false;
+  const get = (sub) => firebaseDB.ref(roomPath + '/' + sub).once('value').then(s => s.val());
+  const r = await fbWithTimeout(Promise.all([get('meta'), get('folioState'), get('data/folioSequence')]), 2500);
+  return Array.isArray(r) && cloudRemoteStamp(r[0], r[1], r[2]) === saved;
+}
+
 async function applyFirebaseSnapshot(snapshotData, showMessage = false, forceMerge = false) {
   if (!snapshotData || !snapshotData.data) return;
   normalizeRemoteData(snapshotData.data);
@@ -1713,6 +1747,7 @@ async function applyFirebaseSnapshot(snapshotData, showMessage = false, forceMer
   // Firebase trae algo nuevo y, si es así, se combina.
   // Lo que ya llegó por el canal en vivo no se vuelve a procesar completo.
   if (!forceMerge && !remoteHasNews(snapshotData)) {
+    noteAppliedStamp(snapshotData);
     markFirstCloudSync();
     // Aunque sea el eco de lo propio, si en Firebase falta algo de este equipo
     // (otra computadora escribió en la misma posición) se vuelve a enviar.
@@ -1721,6 +1756,7 @@ async function applyFirebaseSnapshot(snapshotData, showMessage = false, forceMer
   }
 
   mergeFirebaseState(snapshotData);
+  noteAppliedStamp(snapshotData);
   await saveLocalData();
   refreshCurrentView();
   markFirstCloudSync();
@@ -1794,6 +1830,16 @@ async function firebaseConnectRoomInner() {
       offRef.off();
       offRef.on('value', s => { const v = Number(s.val()); if (Number.isFinite(v)) firebaseServerOffset = v; });
     } catch (_) {}
+
+    // Si este equipo ya tiene lo más reciente, se entra sin esperar la descarga.
+    if (!_firstCloudSyncDone) {
+      try {
+        const current = await cloudLocalIsCurrent(roomPath);
+        if (getFirebaseRoomPath() !== roomPath || window.__almSwapping) return false;
+        window.__cloudFastStart = !!current;
+        if (current) markFirstCloudSync();
+      } catch (e) {}
+    }
 
     firebaseRoomRef = firebaseDB.ref(roomPath);
     firebaseLastRemoteWrite = 0;
@@ -2171,6 +2217,10 @@ async function broadcastFullSyncInner(fromFirebaseListener = false, localAlready
 let _quickSyncTimer = null;
 async function saveLocalData() {
   if (window.__almSwapping) return; // ver broadcastFullSync: evita guardar datos de un almacén en la base del otro
+  _savesRunning++;
+  try { return await saveLocalDataInner(); } finally { _savesRunning--; persistSeenStamp(); }
+}
+async function saveLocalDataInner() {
   try { stampLocalEdits(); } catch (e) { console.warn('[Sync] versiones:', e); }
   // Red de seguridad: todo cambio guardado en este equipo sale a Firebase al
   // instante, aunque la acción que lo hizo no haya pedido el envío.
@@ -2229,9 +2279,12 @@ function showCloudSyncGate() {
     document.body.appendChild(g);
     g.querySelector('#cloud-sync-gate-skip').onclick = () => hideCloudSyncGate();
   }
-  g.style.display = 'flex';
   clearTimeout(showCloudSyncGate._t);
   clearTimeout(showCloudSyncGate._t2);
+  clearTimeout(showCloudSyncGate._t0);
+  // Se espera un momento antes de mostrarlo: si la copia de este equipo ya es
+  // la más reciente, el aviso ni siquiera aparece.
+  showCloudSyncGate._t0 = setTimeout(() => { if (!_firstCloudSyncDone) g.style.display = 'flex'; }, 900);
   showCloudSyncGate._t = setTimeout(() => {
     if (_firstCloudSyncDone) return;
     const btn = document.getElementById('cloud-sync-gate-skip');
@@ -2246,6 +2299,7 @@ function showCloudSyncGate() {
   }, 5000);
 }
 function hideCloudSyncGate(keepBanner) {
+  clearTimeout(showCloudSyncGate._t0);
   clearTimeout(showCloudSyncGate._t);
   clearTimeout(showCloudSyncGate._t2);
   const g = document.getElementById('cloud-sync-gate');
@@ -3098,6 +3152,14 @@ function applyUserRole() {
   goToFirstAllowedSection();
 }
 
+function showLogoutOverlay() {
+  if (document.getElementById('logout-overlay')) return;
+  const o = document.createElement('div');
+  o.id = 'logout-overlay';
+  o.style.cssText = 'position:fixed;inset:0;z-index:99995;display:flex;align-items:center;justify-content:center;background:rgba(11,37,69,.45);font-family:inherit';
+  o.innerHTML = '<div style="background:#fff;color:#0f172a;border-radius:14px;padding:16px 22px;box-shadow:0 20px 50px rgba(0,0,0,.3);display:flex;align-items:center;gap:12px"><div class="wr-spin" style="margin:0"></div><b>Cerrando sesión…</b></div>';
+  document.body.appendChild(o);
+}
 async function logout(reason) {
   if (logoutInProgress) return;
   logoutInProgress = true;
@@ -3105,8 +3167,10 @@ async function logout(reason) {
   // la página se recargaba de inmediato y el último cambio (por ejemplo, poner
   // un material en cero) se quedaba solo en esta computadora; en las demás
   // seguía apareciendo la cantidad anterior.
+  try { showLogoutOverlay(); } catch (_) {}
   try {
-    if (currentUser && cloudRoomId && firebaseConnectionIsUp) {
+    const pendiente = hasUnsentLocalChanges() || _liveDirty.size > 0 || _livePushing || !!_liveFlushTimer || _savesRunning > 0;
+    if (currentUser && cloudRoomId && firebaseConnectionIsUp && pendiente) {
       if (_bfsPromise) await fbWithTimeout(_bfsPromise.catch(() => {}), 10000);
       // Un momento para recibir lo que otra computadora haya escrito encima.
       await new Promise(r => setTimeout(r, 1200));
@@ -6500,7 +6564,7 @@ function buildF361LegacyExcel(v) {
   <h2>COMPRA Pro</h2>
   <h3>Mario Alberto Chable García</h3>
   <p>Lic. en Informática · Desarrollador de software</p>
-  <span class="dev-version">VERSIÓN 3.4.2 · 2026</span>
+  <span class="dev-version">VERSIÓN 3.4.3 · 2026</span>
   <div class="dev-feature-grid">
     <span>📦 Inventario</span>
     <span>🧾 Compras</span>
