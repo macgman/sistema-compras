@@ -2261,6 +2261,12 @@ async function saveLocalDataInner() {
 // =============================================================
 function showCloudSyncGate() {
   if (_firstCloudSyncDone || !cloudRoomId || !currentUser) return;
+  // Ya no se bloquea la pantalla al entrar: se trabaja de inmediato con la copia
+  // de este equipo y lo nuevo de Firebase llega en segundo plano (el indicador
+  // de conexión de arriba muestra el estado). Los cambios se combinan registro
+  // por registro, así que nada se pierde aunque se capture antes de que termine.
+  if (navigator.onLine === false) { showCloudSyncBanner('Sin internet · trabajando con la copia de este equipo; se enviará al reconectar'); return; }
+  return;
   // Sin internet no se espera nada: se trabaja de inmediato con la copia de
   // este equipo y todo se envía al volver la conexión.
   if (navigator.onLine === false) { showCloudSyncBanner('Sin internet · trabajando con la copia de este equipo; se enviará al reconectar'); return; }
@@ -3169,14 +3175,21 @@ async function logout(reason) {
   // seguía apareciendo la cantidad anterior.
   try { showLogoutOverlay(); } catch (_) {}
   try {
-    const pendiente = hasUnsentLocalChanges() || _liveDirty.size > 0 || _livePushing || !!_liveFlushTimer || _savesRunning > 0;
-    if (currentUser && cloudRoomId && firebaseConnectionIsUp && pendiente) {
-      if (_bfsPromise) await fbWithTimeout(_bfsPromise.catch(() => {}), 10000);
-      // Un momento para recibir lo que otra computadora haya escrito encima.
-      await new Promise(r => setTimeout(r, 1200));
-      if (hasUnsentLocalChanges()) {
-        try { showToast('Terminando de enviar los últimos cambios…', 'warning'); } catch (_) {}
-        await fbWithTimeout(broadcastFullSync(true, false).catch(() => {}), 12000);
+    // Solo se espera si de verdad hay algo de este equipo en camino; si no,
+    // se cierra al instante (antes siempre se esperaban 1.2 s y se comparaba
+    // toda la información, lo que hacía lento el "Salir").
+    const enCamino = () => !!(_bfsPromise || _liveDirty.size || _livePushing || _liveFlushTimer || _savesRunning || _quickSyncTimer || _dirtySinceSync || _pendingCloudSync);
+    if (currentUser && cloudRoomId && firebaseConnectionIsUp && enCamino()) {
+      try { const m = document.querySelector('#logout-overlay b'); if (m) m.textContent = 'Enviando los últimos cambios…'; } catch (_) {}
+      const limite = Date.now() + 8000;
+      while (enCamino() && Date.now() < limite) {
+        if (_bfsPromise) await fbWithTimeout(_bfsPromise.catch(() => {}), Math.max(500, limite - Date.now()));
+        else await new Promise(r => setTimeout(r, 80));
+        // Lo que quedó sin enviar (por ejemplo, un envío completo pendiente) se manda ya.
+        if (!_bfsPromise && !_liveDirty.size && !_livePushing && !_liveFlushTimer && !_savesRunning && !_quickSyncTimer && (_dirtySinceSync || _pendingCloudSync)) {
+          await fbWithTimeout(broadcastFullSync(true, false).catch(() => {}), Math.max(500, limite - Date.now()));
+          break;
+        }
       }
     }
   } catch (_) {}
@@ -6564,7 +6577,7 @@ function buildF361LegacyExcel(v) {
   <h2>COMPRA Pro</h2>
   <h3>Mario Alberto Chable García</h3>
   <p>Lic. en Informática · Desarrollador de software</p>
-  <span class="dev-version">VERSIÓN 3.4.3 · 2026</span>
+  <span class="dev-version">VERSIÓN 3.4.4 · 2026</span>
   <div class="dev-feature-grid">
     <span>📦 Inventario</span>
     <span>🧾 Compras</span>
