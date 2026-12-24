@@ -462,6 +462,7 @@ function applyGranularPermissions() {
       'nav-seguridad': ['users.manage'],
       'nav-vale-inventario': ['vouchers.view','vouchers.create','vouchers.edit','vouchers.delete'],
       'nav-inventario': ['inventory.view','inventory.create','inventory.edit','inventory.delete','inventory.import','inventory.lock','services.manage'],
+      'nav-caducidades': ['inventory.view','inventory.create','inventory.edit','inventory.delete','inventory.import','inventory.lock','services.manage'],
       'nav-ventas': ['purchases.create','purchases.edit'],
       'nav-historial-ventas': ['purchases.view','purchases.edit','purchases.delete','vouchers.view','vouchers.edit','vouchers.delete'],
       'nav-movimientos': ['movements.view','movements.edit'],
@@ -553,6 +554,7 @@ window.updateNavGroupHeaders = updateNavGroupHeaders;
 const SECTION_ACCESS = {
   dashboard: ['dashboard.view'],
   inventario: ['inventory.view','inventory.create','inventory.edit','inventory.delete','inventory.import','inventory.lock','services.manage'],
+  caducidades: ['inventory.view','inventory.create','inventory.edit','inventory.delete','inventory.import','inventory.lock','services.manage'],
   'vale-inventario': ['vouchers.view','vouchers.create','vouchers.edit','vouchers.delete'],
   'inv-fisico': ['physical.view','physical.edit'],
   ventas: ['purchases.create','purchases.edit','vouchers.create','vouchers.edit'],
@@ -567,7 +569,7 @@ const SECTION_ACCESS = {
   entradas: ['inventory.receive','inventory.receipts.view','inventory.receipts.edit','inventory.receipts.delete'],
   seguridad: ['users.manage']
 };
-const SECTION_ORDER = ['dashboard','inventario','ventas','historial-ventas','vale-inventario','movimientos','kardex',
+const SECTION_ORDER = ['dashboard','inventario','caducidades','ventas','historial-ventas','vale-inventario','movimientos','kardex',
   'entradas','ordenes','stock-minimo','inv-fisico','ventas-material','config','seguridad'];
 function canAccessSection(name, user = currentUser) {
   if (!user) return false;
@@ -2860,6 +2862,8 @@ function refreshCurrentView() {
 function getMovementTypeLabel(type) {
   const t = String(type || '').toUpperCase().trim();
   if (t === 'MODIFICACION' || t === 'MODIFICACIÓN' || t === 'MODIFICADA') return 'MODIFICADA';
+  if (t === 'ASIGNACION LOTE') return 'ASIGNACIÓN LOTE';
+  if (t === 'CORRECCION LOTE') return 'CORRECCIÓN LOTE';
   return t || 'N/A';
 }
 
@@ -2910,7 +2914,10 @@ function addMov(type, pid, qty, note="", folio="", cliente="", opts={}) {
     partida: fixTextForExcel(opts.partida || p.partida || ''), contrato: fixTextForExcel(opts.contrato || p.contrato || ''),
     qty: quantity, user: currentUser ? (currentUser.name || currentUser.username) : 'Sistema',
     note: fixTextForExcel(note), folio: fixTextForExcel(folio), cliente: fixTextForExcel(cliente),
-    updatedAt: now, ...(opts.servicio ? { servicio: fixTextForExcel(opts.servicio) } : {}), ...ledger
+    updatedAt: now, ...(opts.servicio ? { servicio: fixTextForExcel(opts.servicio) } : {}),
+    ...(opts.lote && normalizedType === 'ENTRADA' ? { lote: fixTextForExcel(String(opts.lote).trim().toUpperCase()), cad: String(opts.cad || '') } : {}),
+    ...(Array.isArray(opts.lotesSel) && opts.lotesSel.length && normalizedType === 'SALIDA' ? { lotesSel: opts.lotesSel.map(z => ({ k: String(z.k || ''), q: Number(z.q) || 0 })) } : {}),
+    ...ledger
   });
   if (movimientos.length > 100000) movimientos.length = 100000;
 }
@@ -3610,6 +3617,7 @@ function showSection(name) {
   }[name];
   const sectionAlternatives = {
     inventario: ['inventory.view','inventory.create','inventory.edit','inventory.delete','inventory.import','inventory.lock','services.manage'],
+    caducidades: ['inventory.view','inventory.create','inventory.edit','inventory.delete','inventory.import','inventory.lock','services.manage'],
     'vale-inventario': ['vouchers.view','vouchers.create','vouchers.edit','vouchers.delete'],
     ventas: ['purchases.create','purchases.edit'],
     'historial-ventas': ['purchases.view','purchases.edit','purchases.delete','vouchers.view','vouchers.edit','vouchers.delete'],
@@ -3788,6 +3796,7 @@ function getInventarioFiltradoOrdenado() {
     if (!productMatchesPartida(p, partidaQ)) return false;
     if (!productMatchesSearch(p, q)) return false;
     if (typeof window.svcMatches === 'function' && !window.svcMatches(p)) return false;
+    if (typeof window.cadMatches === 'function' && !window.cadMatches(p)) return false;
     if (f === 'nonzero') return p.cantidad > 0;
     if (f === 'zero') return p.cantidad <= 0;
     if (f === 'lt5') return p.cantidad < 5;
@@ -3814,7 +3823,7 @@ function renderInventario() {
       <td>${esc(p.descripcion)}</td>
       <td>${esc(p.unidad)}</td>
       <td>$${fmt(p.precio)}</td>
-      <td>${stockBadge(p.cantidad)}</td>
+      <td>${stockBadge(p.cantidad)}${typeof window.cadCellHtml === 'function' ? window.cadCellHtml(p) : ''}</td>
       <td>${
         p.bloqueado
           ? '<span class="badge badge-blocked"><i class="fas fa-lock"></i> BLOQUEADO</span>'
@@ -3834,6 +3843,7 @@ function renderInventario() {
   `).join('');
   applyGranularPermissions();
   if (typeof window.svcPintarFiltro === 'function') window.svcPintarFiltro();
+  if (typeof window.cadPintarFiltro === 'function') window.cadPintarFiltro();
   renderPagination('inv-pagination', invPage, Math.ceil(list.length/invPerPage), 'setInvPage');
 }
 
@@ -3971,6 +3981,9 @@ function openEntradaModal(id) {
   document.getElementById('entrada-fecha').value = todayISO();
   document.getElementById('entrada-precio').value = Number(p.precio) || 0;
   document.getElementById('entrada-nota').value = 'Entrada de material / compra';
+  // Lote y caducidad: obligatorios salvo que el material no controle caducidad
+  const loteEl = document.getElementById('entrada-lote'), cadEl = document.getElementById('entrada-cad'), ncEl = document.getElementById('entrada-nocad');
+  if (loteEl && cadEl && ncEl) { loteEl.value = ''; cadEl.value = ''; ncEl.checked = !!p.noCaduca; cadEntradaToggle(); }
   const svcSel = document.getElementById('entrada-servicio');
   if (svcSel && typeof window.svcOptionsHtml === 'function') {
     svcSel.innerHTML = window.svcOptionsHtml(p.servicio || '');
@@ -3993,6 +4006,10 @@ function updateEntradaPreview() {
   document.getElementById('entrada-stock-resultante').textContent = actual + Math.max(entrada, 0);
 }
 
+function cadEntradaToggle() {
+  const nc = !!document.getElementById('entrada-nocad')?.checked;
+  ['entrada-lote','entrada-cad'].forEach(id => { const el = document.getElementById(id); if (!el) return; el.disabled = nc; if (nc) el.value = ''; el.closest('.form-group').style.opacity = nc ? '.5' : ''; });
+}
 function saveProductEntry() {
   if (!hasAnyPermission(['inventory.receive','inventory.edit'])) { showToast('No tienes permiso para dar entrada a materiales.', 'error'); return; }
   const id = document.getElementById('entrada-prod-id').value;
@@ -4015,17 +4032,31 @@ function saveProductEntry() {
     return;
   }
 
+  // Lote y caducidad (solo pantalla / Excel de caducidades)
+  const noCad = !!document.getElementById('entrada-nocad')?.checked;
+  const lote = String(document.getElementById('entrada-lote')?.value || '').trim();
+  const cad = typeof window.cadNorm === 'function' ? window.cadNorm(document.getElementById('entrada-cad')?.value || '') : '';
+  if (typeof window.cadValidar === 'function') {
+    const err = window.cadValidar(lote, cad, noCad);
+    if (err) { showToast(err, 'error'); return; }
+    if (!window.cadAvisoCaducidad([{ lote, cad, noCad, etq: p.clave || p.descripcion }])) return;
+  }
+
   p.cantidad = (Number(p.cantidad) || 0) + qty;
   p.precio = precio;
   if (factura) p.factura = factura;
   p.fecha_entrada = fecha;
+  if (noCad) p.noCaduca = true; else delete p.noCaduca;
   p.updatedAt = Date.now();
   // Servicio (solo pantalla / reporte por servicio; no afecta ventas ni vales)
   const svcEl = document.getElementById('entrada-servicio');
   const servicio = svcEl && svcEl.value !== '__nuevo' && typeof window.svcNorm === 'function' ? window.svcNorm(svcEl.value) : '';
   if (servicio && document.getElementById('entrada-servicio-guardar')?.checked !== false) window.svcAsignar(p, servicio);
 
-  addMov('ENTRADA', p.id, qty, nota, factura, '', servicio ? { fecha_factura: fecha, servicio } : { fecha_factura: fecha });
+  const movOpts = { fecha_factura: fecha };
+  if (servicio) movOpts.servicio = servicio;
+  if (!noCad && lote) { movOpts.lote = lote; movOpts.cad = cad; }
+  addMov('ENTRADA', p.id, qty, nota, factura, '', movOpts);
   closeModal('modal-entrada-producto');
   broadcastFullSync();
   renderInventario();
@@ -4071,6 +4102,7 @@ function renderInvFisico() {
       <td>${p.cantidad}</td>
       <td><input type="number" value="${val}" ${userHasPermission('physical.edit') ? '' : 'disabled'} oninput="ifCounts[${p.id}]=parseFloat(this.value)||0; renderInvFRow(${p.id},${p.cantidad},this)" style="width:80px; padding:5px; border:1px solid #ddd; border-radius:4px; text-align:center;"></td>
       <td id="if-diff-${p.id}" style="font-weight:700; color:${diff>0?'#059669':diff<0?'#ef4444':'#64748b'}">${val !== '' ? (diff > 0 ? '+'+diff : diff) : '—'}</td>
+      ${typeof window.cadFisicoCell === 'function' ? window.cadFisicoCell(p) : '<td></td>'}
     </tr>`;
   }).join('');
   renderPagination('if-pagination', ifPage, Math.ceil(list.length/ifPerPage), 'setIfPage');
@@ -4162,7 +4194,7 @@ function searchVentaProduct() {
     const blocked = p.bloqueado === true;
     return `<div class="ac-item ${(out || blocked) ? 'out-of-stock' : ''}" onclick="addVentaItem(${p.id})">
       <strong>${esc(p.descripcion)}</strong>${p.contrato ? ` <span class="ac-contract">Contrato: ${esc(p.contrato)}</span>` : ''} ${blocked ? '<span style="font-weight:bold; color:#b91c1c;">[BLOQUEADO]</span>' : (out ? '<span style="font-weight:bold; color:#ef4444;">[AGOTADO]</span>' : '')}<br>
-      <small>${esc(p.clave)}${p.partida ? ` | Partida: ${esc(p.partida)}` : ''} | Unidad: ${esc(p.unidad || 'PIEZA')} | $${fmt(p.precio)} | Stock: ${p.cantidad}${blocked ? ' | NO DISPONIBLE' : ''}</small>${p.servicio && typeof window.svcChip === 'function' ? ` <span class="ac-svc">${window.svcChip(p.servicio)}</span>` : ''}
+      <small>${esc(p.clave)}${p.partida ? ` | Partida: ${esc(p.partida)}` : ''} | Unidad: ${esc(p.unidad || 'PIEZA')} | $${fmt(p.precio)} | Stock: ${p.cantidad}${blocked ? ' | NO DISPONIBLE' : ''}</small>${p.servicio && typeof window.svcChip === 'function' ? ` <span class="ac-svc">${window.svcChip(p.servicio)}</span>` : ''}${typeof window.cadChipHtml === 'function' && window.cadChipHtml(p) ? ` <span class="ac-svc">${window.cadChipHtml(p)}</span>` : ''}
     </div>`;
   }).join('') + `<div class="ac-item" style="cursor:default; text-align:center; color:#64748b; font-size:0.8rem;">${results.length} resultado(s)</div>`;
   acList.style.display = 'block';
@@ -4565,7 +4597,8 @@ async function _saveVentaCore() {
       p.cantidad = (Number(p.cantidad) || 0) - i.cantidad;
       p.updatedAt = now;
     }
-    if (!isEditing) addMov('SALIDA', i.productId, i.cantidad, 'Entrega / Compra', v.folio, v.cliente);
+    if (!isEditing) addMov('SALIDA', i.productId, i.cantidad, 'Entrega / Compra', v.folio, v.cliente,
+      typeof window.cadSelFor === 'function' && window.cadSelFor(i.productId) ? { lotesSel: window.cadSelFor(i.productId) } : {});
   });
 
   if (isEditing) {
@@ -4728,7 +4761,7 @@ function renderMovimientos() {
     const folio = getMovimientoFolio(m);
     const tipo = getMovementTypeLabel(m.type);
     const cp = getMovimientoContratoPartida(m);
-    const haystack = [m.desc, m.clave, m.note, cp.contrato, cp.partida, folio, cliente, tipo, m.user].map(normalizeSearchText).join(' ');
+    const haystack = [m.desc, m.clave, m.note, cp.contrato, cp.partida, folio, cliente, tipo, m.user, typeof window.cadMovText === 'function' ? window.cadMovText(m) : ''].map(normalizeSearchText).join(' ');
     const matchesQ = !words.length || words.every(word => haystack.includes(word));
     const matchesF = f === 'all' || tipo === f;
     return matchesQ && matchesF;
@@ -4752,7 +4785,7 @@ function renderMovimientos() {
         <td><small>${esc(m.date)}</small></td>
         <td><span class="badge ${getMovementBadgeClass(tipo)}">${esc(tipo)}</span></td>
         <td><span class="clave-cell" style="font-size:0.85rem;">${esc(m.clave)}</span></td>
-        <td>${esc(m.desc)}<br>${(cp.contrato || cp.partida) ? `<small class="clave-meta">${cp.contrato ? `Contrato: ${esc(cp.contrato)}` : ''}${cp.contrato && cp.partida ? ' · ' : ''}${cp.partida ? `Partida: ${esc(cp.partida)}` : ''}</small>` : ''}<small style="color:#64748b">${esc(m.note)}</small></td>
+        <td>${esc(m.desc)}<br>${(cp.contrato || cp.partida) ? `<small class="clave-meta">${cp.contrato ? `Contrato: ${esc(cp.contrato)}` : ''}${cp.contrato && cp.partida ? ' · ' : ''}${cp.partida ? `Partida: ${esc(cp.partida)}` : ''}</small>` : ''}<small style="color:#64748b">${esc(m.note)}</small>${typeof window.cadKxLine === 'function' ? window.cadKxLine(m) : ''}</td>
         <td><strong>${esc(cliente || '—')}</strong>${folio ? `<br><small style="color:#64748b">${refLabel}: ${esc(folio)}</small>` : ''}</td>
         <td style="font-weight:700;">${Number(m.qty) ? m.qty : '—'}</td>
         <td><small style="font-weight:700; color:#064e3b;">${esc(m.user || 'Sistema')}</small></td>
@@ -5124,10 +5157,11 @@ function getKardexRows(running) {
 // Texto de búsqueda normalizado por movimiento, guardado mientras no cambie.
 const _kardexHay = new Map();
 function kardexHaystack(m) {
-  const sig = String(m.id) + '|' + (m.updatedAt || '') + '|' + (m._product ? (m._product.descripcion || '') + (m._product.clave || '') : '');
+  const lotText = typeof window.cadMovText === 'function' ? window.cadMovText(m) : '';
+  const sig = String(m.id) + '|' + (m.updatedAt || '') + '|' + (m._product ? (m._product.descripcion || '') + (m._product.clave || '') : '') + '|' + lotText;
   const hit = _kardexHay.get(String(m.id));
   if (hit && hit.sig === sig) return hit.text;
-  const text = normalizeSearchText([m.folio,getMovimientoFolio(m),m.clave,m.desc,m._product && m._product.descripcion,m._product && m._product.clave,m.cliente,m.note,m.user,m.kardexSource].join(' '));
+  const text = normalizeSearchText([m.folio,getMovimientoFolio(m),m.clave,m.desc,m._product && m._product.descripcion,m._product && m._product.clave,m.cliente,m.note,m.user,m.kardexSource,lotText].join(' '));
   if (_kardexHay.size > 200000) _kardexHay.clear();
   _kardexHay.set(String(m.id), { sig, text });
   return text;
@@ -5280,7 +5314,7 @@ function renderKardex() {
       <td class="kx-date">${fecha}<span class="kx-user" title="${esc(m.user || 'Sistema')}">${esc(m.user || 'Sistema')}</span></td>
       <td class="kx-folio"><b>${esc(getMovimientoFolio(m) || 'S/R')}</b>${m.cliente ? `<small>${esc(m.cliente)}</small>`:''}</td>
       <td><span class="clave-cell">${esc(m.clave || '')}</span></td>
-      <td class="kx-mat">${esc(m.desc || '')}${m.note ? `<small title="${esc(m.note)}">${esc(m.note)}</small>` : ''}</td>
+      <td class="kx-mat">${esc(m.desc || '')}${m.note ? `<small title="${esc(m.note)}">${esc(m.note)}</small>` : ''}${typeof window.cadKxLine === 'function' ? window.cadKxLine(m) : ''}</td>
       <td class="kx-num">${mov}<small class="kx-tipo ${tipo === 'ENTRADA' ? 'in' : 'out'}">${ajuste ? 'Ajuste' : (tipo === 'ENTRADA' ? 'Entrada' : 'Salida')}</small></td>
       <td class="kx-num" style="font-weight:800;">${Number(m.balanceAfter || 0).toLocaleString('es-MX',{maximumFractionDigits:3})}</td>
       <td class="kx-num">${status}<span class="kx-prom">prom. ${moneyKardex(m.averageCostAfter)}</span></td><td class="kx-num">${moneyKardex(m.inventoryValueAfter)}</td></tr>`;
@@ -6466,7 +6500,7 @@ function buildF361LegacyExcel(v) {
   <h2>COMPRA Pro</h2>
   <h3>Mario Alberto Chable García</h3>
   <p>Lic. en Informática · Desarrollador de software</p>
-  <span class="dev-version">VERSIÓN 3.3.0 · 2026</span>
+  <span class="dev-version">VERSIÓN 3.4.2 · 2026</span>
   <div class="dev-feature-grid">
     <span>📦 Inventario</span>
     <span>🧾 Compras</span>
@@ -8334,6 +8368,7 @@ function renderVentaItems() {
               ${(i.contrato || prod.contrato || i.partida || prod.partida) ? `<strong class="venta-product-contract">${(i.contrato || prod.contrato) ? `Contrato: ${esc(i.contrato || prod.contrato)}` : ''}${(i.contrato || prod.contrato) && (i.partida || prod.partida) ? ' · ' : ''}${(i.partida || prod.partida) ? `Partida: ${esc(i.partida || prod.partida)}` : ''}</strong>` : ''}
             </div>
             <small class="venta-product-key">${esc(i.clave)}</small>
+            ${typeof window.cadVentaLine === 'function' ? window.cadVentaLine(idx) : ''}
           </div>
           <div><span class="venta-unit-badge">${esc(unidad)}</span></div>
           <div class="venta-qty-control">
@@ -8398,6 +8433,7 @@ function updateVentaQty(idx, val) {
 
 function clearVenta() {
   ventaItems = [];
+  if (typeof window.cadClearVenta === 'function') window.cadClearVenta();
   editingVentaId = null;
   if (convertFromValeId !== null) endFolioConversionUI();
   document.getElementById('venta-cliente').value = '';
@@ -8629,6 +8665,7 @@ const REPORT_DESCRIPTIONS = {
   critical: 'Exporta productos con existencia actual entre 1 y 5 unidades.',
   'no-sales': 'Muestra productos que no registraron compras dentro del periodo seleccionado.',
   entries: 'Exporta entradas de inventario, factura, fecha, producto, unidad, cantidad y motivo.',
+  caducidades: 'Lotes y caducidades: hoja por lote (ordenada por caducidad), resumen por material, vencidos y por vencer, y resumen por servicio. No usa las fechas.',
   servicio: 'Inventario agrupado por servicio (Curación, Laboratorio, CEYE…): hoja de resumen, hoja con todos y una hoja por servicio. Si en Inventario tiene elegido un servicio, solo exporta ese. No usa las fechas.'
 };
 
@@ -9090,6 +9127,9 @@ async function exportSelectedReport() {
   } else if (type === 'entries') {
     sheets = [sheetEntries];
     filename = `COMPRA_historial_entradas_${stamp}.xlsx`;
+  } else if (type === 'caducidades' && typeof window.cadReportSheets === 'function') {
+    sheets = window.cadReportSheets();
+    filename = `COMPRA_caducidades_${stamp}.xlsx`;
   } else if (type === 'servicio' && typeof window.svcReportSheets === 'function') {
     sheets = window.svcReportSheets();
     filename = `COMPRA_inventario_por_servicio_${stamp}.xlsx`;

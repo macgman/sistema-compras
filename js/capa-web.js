@@ -183,14 +183,17 @@ function split(){var m=readMap(),ch=false,un=[],rd=[];
     if(k in m&&q>=m[k])rd.push(p);else un.push(p)});
   if(ch)saveRead(m);return{un:un,rd:rd}}
 function bkDue(){var l=+(pget('wr-lastbackup')||0),s=+(pget('wr-bksnooze')||0),n=Date.now();return n>s&&(!l||n-l>7*864e5)}
-function badge(s){var b=$('#wr-bn');if(!b)return;var n=s.un.length+(bkDue()?1:0);b.textContent=n>99?'99+':n;b.style.display=n?'block':'none'}
+function bkShow(){return bkDue()&&hp('backup.export')}
+function cadAl(){try{if(typeof window.cadResumen!=='function'||(typeof canAccessSection==='function'&&!canAccessSection('caducidades')))return null;var r=window.cadResumen();return r.vencidos||r.pronto?r:null}catch(e){return null}}
+function badge(s){var b=$('#wr-bn');if(!b)return;var n=s.un.length+(bkShow()?1:0)+(cadAl()?1:0);b.textContent=n>99?'99+':n;b.style.display=n?'block':'none'}
 var showRd=false;
 function bell(open){var s=split();badge(s);var p=$('#wr-pop');if(!p)return;if(open)p.classList.toggle('open');if(p.classList.contains('open'))renderPop(s)}
 function itRow(x,read){var q=Number(x.cantidad)||0,k=esc2(pid(x));
   return '<div class="it"><span data-a="go" data-k="'+k+'">'+esc2(String(x.descripcion||x.clave).slice(0,52))+'</span><em>'+q+'</em><button data-a="'+(read?'un':'rd')+'" data-k="'+k+'" title="'+(read?'Restaurar alerta':'Marcar como leída')+'">'+(read?'↺':'✓')+'</button></div>'}
-function renderPop(s){var h='<h5><span><i class="fas fa-bell"></i> Alertas</span>'+(s.un.length||bkDue()?'<button class="lnk" data-a="all">✓ Marcar todas como leídas</button>':'')+'</h5><div class="body">';
-  if(bkDue()&&hp('backup.export'))h+='<div class="it"><span><b>Respaldo pendiente:</b> hace más de 7 días sin descargar uno.</span><button data-a="bk" title="Descargar ahora">⬇</button></div>';
-  if(!s.un.length&&!bkDue())h+='<div class="wr-empty">Todo al día ✓<br>No hay alertas sin leer</div>';
+function renderPop(s){var h='<h5><span><i class="fas fa-bell"></i> Alertas</span>'+(s.un.length||bkShow()?'<button class="lnk" data-a="all">✓ Marcar todas como leídas</button>':'')+'</h5><div class="body">';
+  var ca=cadAl();if(ca)h+='<div class="it"><span data-a="cad"><b>Caducidades:</b> '+(ca.vencidos?ca.vencidos+(ca.vencidos===1?' lote vencido':' lotes vencidos'):'')+(ca.vencidos&&ca.pronto?' · ':'')+(ca.pronto?ca.pronto+(ca.pronto===1?' vence':' vencen')+' en 30 días':'')+'</span><button data-a="cad" title="Ver caducidades">→</button></div>';
+  if(bkShow())h+='<div class="it"><span><b>Respaldo pendiente:</b> hace más de 7 días sin descargar uno.</span><button data-a="bk" title="Descargar ahora">⬇</button></div>';
+  if(!s.un.length&&!bkShow()&&!ca)h+='<div class="wr-empty">Todo al día ✓<br>No hay alertas sin leer</div>';
   s.un.slice(0,30).forEach(function(x){h+=itRow(x,false)});
   if(s.un.length>30)h+='<div class="wr-empty">y '+(s.un.length-30)+' más sin leer…</div>';
   if(s.rd.length){h+='<div class="foot2"><a data-a="tg">'+(showRd?'Ocultar':'Ver')+' leídas ('+s.rd.length+')</a></div>';if(showRd)s.rd.slice(0,30).forEach(function(x){h+=itRow(x,true)})}
@@ -202,6 +205,7 @@ function alertAct(a,k){var P=typeof products!=='undefined'?products:[],p=P.filte
   else if(a==='tg')showRd=!showRd;
   else if(a==='bk')backup();
   else if(a==='inv'){$('#wr-pop').classList.remove('open');window.showSection('inventario')}
+  else if(a==='cad'){$('#wr-pop').classList.remove('open');window.showSection('caducidades')}
   else if(a==='xl'){if(hp('reports.export'))exportCrit()}
   else if(a==='go'&&p){$('#wr-pop').classList.remove('open');goInv(p)}
   bell(false)}

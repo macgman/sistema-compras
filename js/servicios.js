@@ -82,7 +82,7 @@
       : inner;
   };
   window.svcMatches = function (p) {
-    var sel = $('#inv-servicio-filter');
+    var sel = document.getElementById('inv-servicio-filter');
     var v = sel ? sel.value : '';
     if (!v) return true;
     if (v === '__none') return !(p && p.servicio);

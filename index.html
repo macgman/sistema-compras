@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>COMPRA v3.3.0 · M.C</title>
+<title>COMPRA v3.4.2 · M.C</title>
 <!-- Íconos: se cargan sin detener el arranque de la app -->
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" media="print" onload="this.media='all'">
 <noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"></noscript>
@@ -32,7 +32,7 @@
 <link rel="icon" type="image/svg+xml" href="icon.svg">
 <script>try{var t=localStorage.getItem('wr-theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
 <link rel="stylesheet" href="css/capa-web.css?v=20261112-historial-mes-master-switch-1">
-<link rel="stylesheet" href="css/mejoras.css?v=20261215-servicio-2">
+<link rel="stylesheet" href="css/mejoras.css?v=20261223-lotes-4">
 <!-- TEMA VISUAL "AZUL CORPORATIVO" (solo diseño). Para volver al diseño anterior, borra la línea de abajo. -->
 <link rel="stylesheet" href="css/tema.css?v=20261208-azul-1">
 </head>
@@ -90,7 +90,7 @@
         <small><i class="fas fa-code" style="margin-right:4px;"></i>Creador y desarrollador de PROGRAMA COMPRA</small>
       </div>
     </div>
-    <div class="dev-footer-login">© 2026 PROGRAMA DE COMPRA · M.C. · Versión 3.3.0</div>
+    <div class="dev-footer-login">© 2026 PROGRAMA DE COMPRA · M.C. · Versión 3.4.2</div>
   </div>
 </div>
 
@@ -105,6 +105,7 @@
     <a class="active" onclick="showSection('dashboard')" id="nav-dashboard"><i class="fas fa-chart-pie"></i><span>Dashboard</span></a>
     <div class="nav-group">Inventario</div>
     <a onclick="showSection('inventario')" id="nav-inventario"><i class="fas fa-box-open"></i><span>Inventario Compras</span></a>
+    <a onclick="showSection('caducidades')" id="nav-caducidades" data-permission="inventory.view"><i class="fas fa-hourglass-half"></i><span>Caducidades</span></a>
     <a onclick="showSection('vale-inventario')" id="nav-vale-inventario"><i class="fas fa-hand-holding-heart"></i><span>Inventario Vale / Donación</span></a>
     <a onclick="showSection('inv-fisico')" id="nav-inv-fisico" class="admin-only"><i class="fas fa-clipboard-check"></i><span>Inv. Físico</span></a>
     <div class="nav-group">Compras</div>
@@ -126,7 +127,7 @@
     </div>
     <div style="display:flex; align-items:center; justify-content:space-between; margin-top:2px;">
       <a onclick="logout()" style="display:flex; align-items:center; gap:6px; font-size:0.74rem; color:#a7f3d0; cursor:pointer; font-weight:700; padding:6px 8px; border-radius:8px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.06);" onmouseover="this.style.background='rgba(239,68,68,0.15)'; this.style.color='#fca5a5'" onmouseout="this.style.background='rgba(255,255,255,0.04)'; this.style.color='#a7f3d0'"><i class="fas fa-sign-out-alt"></i> Salir</a>
-      <span style="font-size:0.6rem; color:rgba(167,243,208,0.55); font-weight:700;">v3.3.0 • 2026</span>
+      <span style="font-size:0.6rem; color:rgba(167,243,208,0.55); font-weight:700;">v3.4.2 • 2026</span>
     </div>
     <div style="height:1px; background:linear-gradient(90deg, transparent, rgba(255,255,255,0.1), transparent); margin:10px 0 2px;"></div>
     <!-- ABAJO: Info desarrollador -->
@@ -195,6 +196,7 @@
           <option value="gt50">M&aacute;s de 50</option>
         </select>
         <select id="inv-servicio-filter" onchange="filterInventario()" title="Filtrar por servicio"><option value="">Todos los servicios</option></select>
+        <select id="inv-cad-filter" onchange="filterInventario()" title="Filtrar por caducidad"><option value="">Caducidad: todas</option></select>
         <select id="inv-sort" onchange="filterInventario()">
           <option value="default">Organizar: sin orden</option>
           <option value="nombre-az">Nombre A-Z</option>
@@ -280,7 +282,7 @@
         <button class="btn btn-outline" onclick="resetInvFisico()"><i class="fas fa-redo"></i> Reiniciar Conteo</button>
       </div>
       <div class="table-wrap">
-        <table><thead><tr><th>Clave</th><th>Descripci&oacute;n</th><th>En Sistema</th><th>F&iacute;sico</th><th>Dif.</th></tr></thead><tbody id="if-tbody"></tbody></table>
+        <table><thead><tr><th>Clave</th><th>Descripci&oacute;n</th><th>En Sistema</th><th>F&iacute;sico</th><th>Dif.</th><th>Lotes y caducidad</th></tr></thead><tbody id="if-tbody"></tbody></table>
       </div>
       <div class="pagination" id="if-pagination"></div>
     </div>
@@ -496,6 +498,8 @@
     </div>
 
     <!-- KARDEX PROFESIONAL: almacén único / costo promedio ponderado -->
+    <div id="section-caducidades" class="section" style="display:none;"></div>
+
     <div id="section-kardex" class="section" style="display:none;">
       <div class="net-box" style="margin-bottom:14px;">
         <div class="net-box-title"><i class="fas fa-boxes-stacked" style="color:#059669;"></i> Kardex de almacén · Costo promedio ponderado</div>
@@ -711,6 +715,9 @@
       <div class="form-group"><label>No. Factura / Referencia</label><input type="text" id="entrada-factura" placeholder="Opcional"></div>
       <div class="form-group"><label>Fecha</label><input type="date" id="entrada-fecha"></div>
       <div class="form-group"><label>Precio Unitario</label><input type="number" id="entrada-precio" min="0" step="0.01"></div>
+      <div class="form-group"><label for="entrada-lote">Lote</label><input type="text" id="entrada-lote" maxlength="40" placeholder="Ej. L-2411" autocomplete="off"></div>
+      <div class="form-group"><label for="entrada-cad">Caducidad</label><input type="date" id="entrada-cad"></div>
+      <div class="form-group full" style="margin-top:-6px"><label class="svc-check"><input type="checkbox" id="entrada-nocad" onchange="cadEntradaToggle()"> No controla caducidad (no pedir lote)</label></div>
       <div class="form-group full"><label for="entrada-servicio">Servicio</label><select id="entrada-servicio"></select>
         <label class="svc-check"><input type="checkbox" id="entrada-servicio-guardar" checked> Guardarlo tambi&eacute;n como servicio del material</label></div>
       <div class="form-group full"><label>Nota / Concepto</label><textarea id="entrada-nota" rows="2" placeholder="Entrada de material"></textarea></div>
@@ -855,6 +862,7 @@
             <option value="no-sales">Materiales sin movimiento en el per&iacute;odo</option>
             <option value="entries">Historial de entradas y facturas</option>
             <option value="servicio">Inventario por servicio</option>
+            <option value="caducidades">Lotes y caducidades</option>
           </select>
         </div>
         <div class="report-field">
@@ -972,14 +980,15 @@
 
 <div id="toast"></div>
 
-<script src="js/app.js?v=20261215-permisos-1"></script>
+<script src="js/app.js?v=20261223-lotes-4"></script>
 <script src="js/almacenes.js?v=20261214-archivo-1"></script>
 
-<script id="pro-ui-js" src="js/pro-ui.js?v=20261215-permisos-1"></script>
-<script src="js/capa-web.js?v=20261215-permisos-1"></script>
-<script src="js/modulos.js?v=20261215-permisos-1"></script>
-<script src="js/archivo.js?v=20261215-permisos-1"></script>
+<script id="pro-ui-js" src="js/pro-ui.js?v=20261223-lotes-4"></script>
+<script src="js/capa-web.js?v=20261223-cad-1"></script>
+<script src="js/modulos.js?v=20261223-cad-1"></script>
+<script src="js/archivo.js?v=20261223-lotes-2"></script>
 <script src="js/servicios.js?v=20261215-permisos-1"></script>
+<script src="js/caducidades.js?v=20261223-lotes-4"></script>
 <script src="js/etiquetas.js?v=20261215-permisos-1"></script>
 <script src="js/mejoras.js?v=20261215-permisos-1"></script>
 <script src="js/licencia.js?v=20261209-borrados-1"></script>

@@ -280,15 +280,24 @@
       progress('Calculando saldos al ' + fmtDate(hasta) + '…');
       var now = serverNow();
       var byP = new Map();
-      sel.movimientos.forEach(function (m) { if (m.kardexVersion !== 1) return; var k = String(m.productId); if (!byP.has(k)) byP.set(k, []); byP.get(k).push(m); });
+      var asig = new Map(), esAsig = window.cadEsAsignacion || function () { return false; };
+      sel.movimientos.forEach(function (m) {
+        var k = String(m.productId);
+        if (esAsig(m)) { if (!asig.has(k)) asig.set(k, []); asig.get(k).push(m); return; }
+        if (m.kardexVersion !== 1) return; if (!byP.has(k)) byP.set(k, []); byP.get(k).push(m);
+      });
       var nuevos = [];
       products.forEach(function (p) {
         var led = p && byP.get(String(p.id));
-        if (!led) return;
+        var asg = p && asig.get(String(p.id));
+        if (!led && !asg) return;
+        led = led || [];
         ensureKardexBaseline(p);
         led.sort(function (a, b) { return kardexMovTime(a) - kardexMovTime(b); });
         var s = kardexWalk(p, led, null);
-        nuevos.push(Object.assign({}, p, {
+        // Lotes y caducidades: el saldo de cada lote al corte pasa al año nuevo
+        var apLotes = typeof window.cadAperturaAl === 'function' ? window.cadAperturaAl(p, led.concat(asg || []).sort(function (a, b) { return kardexMovTime(a) - kardexMovTime(b); })) : null;
+        nuevos.push(Object.assign({}, p, apLotes && (apLotes.length || p.lotesApertura) ? { lotesApertura: apLotes } : {}, {
           kardexOpeningQty: Math.round(s.quantity * 1000) / 1000,
           kardexOpeningCost: Math.max(0, Number(s.averageCost) || 0),
           kardexOpeningDate: isoDate(hasta),

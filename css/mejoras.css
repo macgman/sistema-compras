@@ -281,10 +281,10 @@ html[data-theme=dark] .kx-card .d b{color:#e2e8f0}
 /* ===== Servicio (última columna del inventario, después de Acciones) ===== */
 @media (min-width:721px){
   .inventario-table th:nth-child(1),.inventario-table td:nth-child(1){width:13%}
-  .inventario-table th:nth-child(2),.inventario-table td:nth-child(2){width:24%}
+  .inventario-table th:nth-child(2),.inventario-table td:nth-child(2){width:21%}
   .inventario-table th:nth-child(3),.inventario-table td:nth-child(3){width:8%}
   .inventario-table th:nth-child(4),.inventario-table td:nth-child(4){width:8%}
-  .inventario-table th:nth-child(5),.inventario-table td:nth-child(5){width:6%}
+  .inventario-table th:nth-child(5),.inventario-table td:nth-child(5){width:9%}
   .inventario-table th:nth-child(6),.inventario-table td:nth-child(6){width:11%}
   .inventario-table th:nth-child(7),.inventario-table td:nth-child(7){width:19%}
   .inventario-table th:nth-child(8),.inventario-table td:nth-child(8){width:11%;padding-left:6px!important;padding-right:6px!important}
@@ -314,3 +314,71 @@ html[data-theme=dark] .kx-card .d b{color:#e2e8f0}
 /* servicio en los resultados de búsqueda de la venta (solo visual) */
 .ac-svc{display:inline-block;margin-left:8px;vertical-align:middle}
 .ac-svc .svc-chip{font-size:.7rem;padding:3px 9px}
+
+/* ===== Lotes y caducidades ===== */
+.cad-chip{display:inline-flex;flex-direction:column;align-items:flex-start;gap:0;margin-top:5px;padding:3px 8px;border-radius:9px;font:inherit;font-size:.72rem;font-weight:800;line-height:1.25;cursor:pointer;max-width:100%;text-align:left}
+.cad-chip small{font-size:.64rem;font-weight:600;opacity:.9;white-space:normal}
+.cad-chip:hover{box-shadow:0 0 0 2px rgba(37,99,235,.3)}
+.cad-chip:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.cad-nc{display:block;margin-top:5px;font-size:.68rem;color:var(--text-light,#64748b)}
+.cad-mini{display:inline-block;padding:2px 7px;border-radius:999px;font-size:.68rem;font-weight:700;line-height:1.35;white-space:nowrap;vertical-align:middle}
+.cad-mini b{font-weight:800;margin-left:2px}
+#inv-cad-filter.cad-filter-on{border-color:#ea580c;box-shadow:0 0 0 1px #ea580c inset}
+@media (min-width:721px){#inv-cad-filter{max-width:200px}}
+.cad-overlay{position:fixed;inset:0;background:rgba(11,37,69,.28);z-index:2600;display:flex;justify-content:flex-end}
+.cad-drawer{width:min(440px,100%);height:100%;background:var(--card,#fff);color:var(--text,#0f172a);box-shadow:-10px 0 30px rgba(11,37,69,.22);padding:20px;box-sizing:border-box;display:flex;flex-direction:column;gap:12px;overflow:auto}
+.cad-dh{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.cad-dh h3{margin:4px 0 0;font-size:1rem;line-height:1.35}
+.cad-kicker{font-size:.68rem;letter-spacing:.08em;color:#c2410c;font-weight:800}
+.cad-sub{font-size:.78rem;color:var(--text-light,#64748b);margin-top:3px}
+.cad-x{border:1px solid var(--line,#e2e8f0);background:transparent;color:inherit;border-radius:10px;width:40px;height:40px;font-size:1.3rem;cursor:pointer;flex:none}
+.cad-list{display:flex;flex-direction:column;gap:9px}
+.cad-lot{border:1px solid var(--line,#e2e8f0);border-radius:12px;padding:11px 12px;display:flex;flex-direction:column;gap:5px}
+.cad-lot.first{border-width:2px;background:rgba(251,146,60,.08)}
+.cad-lot-h,.cad-lot-r{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:.82rem}
+.cad-lot-h b{font-size:.9rem}
+.cad-q{font-size:1rem}
+.cad-lot-n{font-size:.72rem;color:var(--text-light,#64748b)}
+.cad-empty{color:var(--text-light,#64748b);font-size:.85rem}
+.cad-ago{border:1px dashed var(--line,#cbd5e1);border-radius:12px;padding:8px 12px;font-size:.8rem}
+.cad-ago summary{cursor:pointer;color:var(--text-light,#64748b)}
+.cad-ago-r{display:flex;justify-content:space-between;padding:5px 0;border-top:1px solid var(--line,#eef2f7);margin-top:5px}
+.cad-nc-box{background:rgba(148,163,184,.15);border-radius:10px;padding:9px 12px;font-size:.8rem}
+.cad-toggle{display:flex!important;align-items:center;gap:8px;font-size:.82rem;font-weight:500!important;margin:0}
+.cad-toggle input{width:auto!important;margin:0}
+.cad-df{margin-top:auto;display:flex;gap:8px;flex-wrap:wrap}
+.cad-df .btn{flex:1;justify-content:center}
+.cad-venta{margin-top:5px;display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:.74rem}
+.cad-venta-l{font-weight:700;color:#c2410c}
+.cad-venta-w{flex-basis:100%;color:#b91c1c;font-weight:600}
+.cad-link{background:none;border:0;padding:0 2px;color:#1d4ed8;font:inherit;font-size:.74rem;font-weight:600;cursor:pointer;text-decoration:underline}
+.cad-kx{margin-top:3px;display:flex;flex-wrap:wrap;gap:4px}
+.cad-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:14px}
+.cad-kpi{text-align:left;background:var(--card,#fff);color:inherit;border:1px solid var(--line,#e2e8f0);border-top:4px solid #94a3b8;border-radius:14px;padding:11px 14px;cursor:pointer;display:flex;flex-direction:column;gap:2px;font:inherit}
+.cad-kpi span{font-size:.78rem;font-weight:600;color:var(--text-light,#475569)}
+.cad-kpi b{font-size:1.6rem;line-height:1.1}
+.cad-kpi small{font-size:.74rem;color:var(--text-light,#64748b)}
+.cad-kpi.on{box-shadow:0 0 0 2px #1d4ed8}
+.cad-tools{flex-wrap:wrap;gap:8px;align-items:center}
+.cad-chk{display:inline-flex!important;align-items:center;gap:6px;font-size:.85rem;font-weight:500!important;margin:0;white-space:nowrap}
+.cad-chk input{width:auto!important;margin:0}
+.cad-table td{vertical-align:middle}
+.cad-table tbody tr{cursor:pointer}
+.cad-table tbody tr:hover,.cad-table tbody tr:focus-visible{background:rgba(37,99,235,.06);outline:none}
+.cad-mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-weight:700;white-space:nowrap}
+.cad-foot{font-size:.8rem;color:var(--text-light,#64748b);margin-top:8px}
+table.ent-it td.ent-cad{white-space:normal}
+.cad-sinlote{display:block;margin-top:5px;background:none;border:1px dashed var(--line,#cbd5e1);border-radius:8px;padding:2px 7px;font:inherit;font-size:.66rem;font-weight:600;color:var(--text-light,#64748b);cursor:pointer}
+.cad-sinlote:hover{border-color:#ea580c;color:#c2410c}
+.cad-asig-btn{align-self:flex-start;margin-top:4px}
+td.cad-fis{white-space:normal;line-height:1.9}
+/* Semáforo de caducidad en modo oscuro (mismo significado, colores legibles) */
+html[data-theme=dark] :is(.cad-mini,.cad-chip,.cad-kpi)[style*="#dcfce7"]{background:#183a23!important;color:#9fefbd!important;border-color:#2f6b45!important}
+html[data-theme=dark] :is(.cad-mini,.cad-chip)[style*="#ffedd5"]{background:#3a2516!important;color:#fdba74!important;border-color:#7c4a1e!important}
+html[data-theme=dark] :is(.cad-mini,.cad-chip)[style*="#fef9c3"]{background:#36311a!important;color:#fde68a!important;border-color:#6b5d1f!important}
+html[data-theme=dark] :is(.cad-mini,.cad-chip)[style*="#fee2e2"]{background:#3a1818!important;color:#f8a5a5!important;border-color:#7e2a2a!important}
+html[data-theme=dark] :is(.cad-mini,.cad-chip)[style*="#f1f5f9"]{background:#1e2a3d!important;color:#cbd5e1!important;border-color:#3b4a63!important}
+html[data-theme=dark] .cad-lot-r b[style]{filter:brightness(1.6)}
+.cad-asig-in{width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid var(--line,#cbd5e1);border-radius:10px;font:inherit;font-size:.9rem;background:var(--card,#fff);color:inherit}
+.cad-corr{align-self:flex-start;font-size:.74rem}
+.cad-nc-btn{border-style:solid}
