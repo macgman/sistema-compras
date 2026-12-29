@@ -271,30 +271,117 @@ var DEF={admin:'240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9
 
 /* ---------- ENTRADAS DIRECTAS POR REMISIÓN (sin orden de compra) ---------- */
 var entDraft=[],entSearch='',entFilter='';
+/* ===== ENTRADAS POR REMISIÓN · pantalla profesional (v3.5) =====
+   Resumen del periodo, filtros rápidos, tabla ordenable con estado y documento,
+   menú de acciones, detalle con historial, comprobante imprimible y Excel de lo filtrado.
+   Solo cambia la presentación: datos, permisos, inventario y Kardex funcionan igual. */
+var entF={per:'mes',desde:'',hasta:'',prov:'',doc:'',est:'',sort:'fecha',dir:-1,lim:50};
+var MESES=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
+function entFecha(d){var m=/^(\d{4})-(\d{2})-(\d{2})/.exec(String(d||''));return m?(+m[3])+' '+MESES[+m[2]-1]+' '+m[1]:E(d||'—')}
+function entTot(r){var q=0,t=0,nv=0;(r.items||[]).forEach(function(i){var c=Number(i.cantidad)||0;q+=c;t+=c*(Number(i.costo)||0);if(i.nuevo)nv++});return {q:q,t:t,n:(r.items||[]).length,nv:nv}}
+function entEst(r){return r.status==='CANCELADA'?'can':(r.status==='MODIFICADA'?'mod':'reg')}
+function entEstChip(r){var e=entEst(r);return '<span class="entx-st entx-st-'+e+'"><i></i>'+(e==='can'?'Cancelada':e==='mod'?'Modificada':'Registrada')+'</span>'}
+function entDocs(r){var seen={},out=[];(r.items||[]).forEach(function(i){if(!i.factura)return;var t=docTipoOf(i),k=t+'|'+i.factura;if(seen[k])return;seen[k]=1;out.push({t:t,n:i.factura})});if(!out.length&&r.remision)out.push({t:'Remisión',n:String(r.remision).replace(/^Remisi[oó]n\s*/i,'')});return out}
+function entDocChips(r,max){var d=entDocs(r),m=max||2;return d.slice(0,m).map(function(x){return '<span class="entx-doc"><span class="entx-dt entx-dt-'+(x.t==='Remisión'?'r':'f')+'">'+x.t+'</span>'+E(x.n)+'</span>'}).join(' ')+(d.length>m?' <small class="entx-more">+'+(d.length-m)+'</small>':'')}
+function entIni(s){var w=nrm(s).replace(/[^A-Z0-9 ]/g,' ').split(' ').filter(Boolean);return (w.length>1?w[0][0]+w[1][0]:(w[0]||'?').slice(0,2))}
+function entRango(){var t=today(),y=t.slice(0,4),mo=t.slice(5,7);
+  if(entF.per==='mes')return [y+'-'+mo+'-01',y+'-'+mo+'-31'];
+  if(entF.per==='ant'){var d=new Date(+y,+mo-2,1),yy=d.getFullYear(),mm=('0'+(d.getMonth()+1)).slice(-2);return [yy+'-'+mm+'-01',yy+'-'+mm+'-31']}
+  if(entF.per==='anio')return [y+'-01-01',y+'-12-31'];
+  if(entF.per==='rango')return [entF.desde||'0000-00-00',entF.hasta||'9999-99-99'];
+  return ['0000-00-00','9999-99-99']}
+function entPerTxt(){var t=today(),r=entRango();if(entF.per==='mes')return MESES[+t.slice(5,7)-1]+' '+t.slice(0,4);if(entF.per==='ant')return MESES[+r[0].slice(5,7)-1]+' '+r[0].slice(0,4);if(entF.per==='anio')return 'el año '+t.slice(0,4);if(entF.per==='rango')return (entF.desde?entFecha(entF.desde):'el inicio')+' a '+(entF.hasta?entFecha(entF.hasta):'hoy');return 'todo el historial'}
+function entRecords(){return Object.keys(ext.entradas||{}).map(function(k){return ext.entradas[k]}).filter(function(r){return r&&r.id})}
+function entFiltrar(all){var rg=entRango(),q=nrm(entFilter);
+  return all.filter(function(r){var f=String(r.fecha||'');if(f<rg[0]||f>rg[1])return false;
+    if(entF.prov&&nrm(r.proveedor)!==entF.prov)return false;
+    if(entF.doc&&!entDocs(r).some(function(d){return d.t===entF.doc}))return false;
+    if(entF.est&&entEst(r)!==entF.est)return false;
+    if(q){var all2=nrm([r.folio,r.fecha,r.proveedor,r.rfc,r.remision,r.factura,r.recibio,r.referencia,r.notas,(r.items||[]).map(function(i){return [i.clave,i.descripcion,i.partida,i.contrato,i.factura,i.lote,i.servicio].join(' ')}).join(' ')].join(' '));if(q.split(' ').some(function(w){return all2.indexOf(w)<0}))return false}
+    return true})}
+function entOrden(rows){var k=entF.sort,d=entF.dir;return rows.sort(function(a,b){var x,y;
+  if(k==='total'){x=entTot(a).t;y=entTot(b).t}else if(k==='piezas'){x=entTot(a).q;y=entTot(b).q}else if(k==='prov'){x=nrm(a.proveedor);y=nrm(b.proveedor)}else if(k==='folio'){x=String(a.folio||'');y=String(b.folio||'')}else{x=String(a.fecha||'')+String(1e15+Number(a.createdAt||0));y=String(b.fecha||'')+String(1e15+Number(b.createdAt||0))}
+  return (x<y?-1:x>y?1:0)*d})}
+function entAcciones(r){var can=r.status==='CANCELADA',a=[['ver','fa-eye','Ver detalle']];
+  a.push(['imp','fa-print','Imprimir comprobante']);
+  if(!can&&typeof window.openEtiquetasLote==='function'&&hasPerm('labels.print'))a.push(['etq','fa-tags','Imprimir etiquetas']);
+  if(typeof showSection==='function'&&(hasPerm('kardex.view')||hasPerm('kardex.adjust')))a.push(['kx','fa-book','Ver movimientos en Kardex']);
+  if(!can&&isAdm())a.push(['edit','fa-pen','Modificar'],['del','fa-ban','Cancelar entrada']);
+  return a}
+function entAccion(a,r){if(!r)return;
+  if(a==='ver')viewEntrada(r);else if(a==='imp')printEntrada(r);else if(a==='edit')editEntrada(r);else if(a==='del')cancelEntrada(r);
+  else if(a==='etq')window.openEtiquetasLote((r.items||[]).map(function(x){return {pid:x.pid,copies:1,qty:x.cantidad}}));
+  else if(a==='kx'){var m=$('#wr-mod2');if(m)m.classList.remove('open');showSection('kardex');var s=document.getElementById('kardex-search');if(s){s.value=r.folio;if(typeof renderKardex==='function')renderKardex()}}}
+function entMenu(btn,r){var old=document.getElementById('entx-menu');if(old){var same=old.dataset.id===String(r.id);old.remove();if(same)return}
+  var m=document.createElement('div');m.id='entx-menu';m.className='entx-menu';m.dataset.id=r.id;m.setAttribute('role','menu');
+  m.innerHTML=entAcciones(r).map(function(x){return '<button type="button" role="menuitem" data-a="'+x[0]+'" class="'+(x[0]==='del'?'entx-danger':'')+'"><i class="fas '+x[1]+'"></i> '+x[2]+'</button>'}).join('');
+  document.body.appendChild(m);var b=btn.getBoundingClientRect(),w=m.offsetWidth||230,h=m.offsetHeight||200;
+  m.style.left=Math.max(8,Math.min(window.innerWidth-w-8,b.right-w))+'px';m.style.top=(b.bottom+h+8>window.innerHeight?Math.max(8,b.top-h-6):b.bottom+6)+'px';
+  m.onclick=function(e){var it=e.target.closest('[data-a]');if(!it)return;m.remove();entAccion(it.dataset.a,ext.entradas[r.id])};
+  setTimeout(function(){var f=m.querySelector('button');if(f)f.focus()},0);
+  setTimeout(function(){function off(e){if(!m.contains(e.target)&&e.target!==btn){m.remove();document.removeEventListener('mousedown',off,true);document.removeEventListener('keydown',esc,true)}}function esc(e){if(e.key==='Escape'){m.remove();btn.focus();document.removeEventListener('mousedown',off,true);document.removeEventListener('keydown',esc,true)}}document.addEventListener('mousedown',off,true);document.addEventListener('keydown',esc,true)},0)}
 function rEntradas(){
   var s=$('#section-entradas');if(!s)return;
   if(!hasPerm('inventory.receive')&&!hasPerm('inventory.receipts.view')&&!hasPerm('inventory.receipts.edit')&&!hasPerm('inventory.receipts.delete')){s.innerHTML=card('Acceso restringido','No tienes permiso para consultar entradas.');return}
   var canNew=hasPerm('inventory.receive'),canView=hasPerm('inventory.receipts.view')||hasPerm('inventory.receipts.edit')||hasPerm('inventory.receipts.delete')||canNew;
-  var records=Object.keys(ext.entradas||{}).map(function(k){return ext.entradas[k]}).filter(Boolean).sort(function(a,b){return String(b.fecha||'').localeCompare(String(a.fecha||''))||Number(b.createdAt||0)-Number(a.createdAt||0)});
-  s.innerHTML=card('<i class="fas fa-dolly" style="color:#059669"></i> Entradas de materiales por remisión',
-    'Registra materiales recibidos del proveedor con clave, partida, contrato, descripción, unidad, precio, cantidad y documento (factura o remisión). Cada material queda enlazado al inventario: al registrar, modificar, quitar o cancelar se ajustan existencias y Kardex. Solo el administrador puede modificar o cancelar.')+
-   '<div class="toolbar" style="gap:8px;flex-wrap:wrap"><div style="flex:1"></div>'+
-   (canNew?'<button class="btn btn-primary" id="ent-new"><i class="fas fa-plus"></i> Nueva entrada</button>':'')+
-   (canView&&hasPerm('reports.export')?'<button class="btn btn-outline" id="ent-xls"><i class="fas fa-file-excel"></i> Excel</button>':'')+'</div>'+
-   '<div class="toolbar" style="gap:8px;flex-wrap:wrap"><div class="search-box" style="flex:2;min-width:220px"><i class="fas fa-search"></i><input id="ent-q" placeholder="Buscar folio, remisión, proveedor, clave, descripción o partida..." value="'+E(entFilter)+'"></div></div>'+
-   '<div class="table-wrap"><table><thead><tr><th>Entrada</th><th>Fecha</th><th>Proveedor</th><th>Factura / remisión</th><th>Materiales</th><th>Unidades</th><th>Total</th><th>Recibió</th><th></th></tr></thead><tbody id="ent-body"></tbody></table></div>';
+  var all=entRecords(),provs={};all.forEach(function(r){var k=nrm(r.proveedor);if(k&&!provs[k])provs[k]=r.proveedor});
+  var provOpt=Object.keys(provs).sort().map(function(k){return '<option value="'+E(k)+'"'+(entF.prov===k?' selected':'')+'>'+E(provs[k])+'</option>'}).join('');
+  var chip=function(v,t){return '<button type="button" class="entx-chip'+(entF.per===v?' on':'')+'" data-per="'+v+'" aria-pressed="'+(entF.per===v)+'">'+t+'</button>'};
+  var th=function(k,t,cls){var on=entF.sort===k;return '<th class="'+(cls||'')+'"><button type="button" class="entx-sort'+(on?' on':'')+'" data-sort="'+k+'">'+t+(on?(entF.dir<0?' ↓':' ↑'):'')+'</button></th>'};
+  s.innerHTML='<div class="entx">'+
+   '<div class="entx-head"><div class="entx-ttl"><span class="entx-ico"><i class="fas fa-dolly"></i></span><div><h2>Entradas por remisión</h2><p>Materiales recibidos de proveedores · se suman al inventario y al Kardex'+(isAdm()?'':' · solo el administrador modifica o cancela')+'</p></div></div>'+
+   '<div class="entx-btns">'+(canView&&hasPerm('reports.export')?'<button class="btn btn-outline" id="ent-xls" title="Excel de lo que estás viendo"><i class="fas fa-file-excel"></i> Excel</button>':'')+(canNew?'<button class="btn btn-primary" id="ent-new"><i class="fas fa-plus"></i> Nueva entrada</button>':'')+'</div></div>'+
+   '<div class="entx-kpis" id="ent-kpis"></div>'+
+   '<div class="entx-card">'+
+    '<div class="entx-bar">'+
+     '<div class="search-box entx-q"><i class="fas fa-search"></i><input id="ent-q" aria-label="Buscar entradas" placeholder="Buscar folio, remisión, proveedor, clave, descripción, lote…" value="'+E(entFilter)+'"></div>'+
+     '<div class="entx-chips" role="group" aria-label="Periodo">'+chip('mes','Este mes')+chip('ant','Mes pasado')+chip('anio','Este año')+chip('todo','Todo')+chip('rango','Fechas…')+'</div>'+
+    '</div>'+
+    '<div class="entx-bar entx-bar2">'+
+     '<span class="entx-rango"'+(entF.per==='rango'?'':' hidden')+'><label>Del <input type="date" id="ent-d1" value="'+E(entF.desde)+'"></label><label>al <input type="date" id="ent-d2" value="'+E(entF.hasta)+'"></label></span>'+
+     '<select id="ent-fprov" aria-label="Proveedor"><option value="">Todos los proveedores</option>'+provOpt+'</select>'+
+     '<select id="ent-fdoc" aria-label="Documento"><option value="">Factura y remisión</option><option'+(entF.doc==='Factura'?' selected':'')+'>Factura</option><option'+(entF.doc==='Remisión'?' selected':'')+'>Remisión</option></select>'+
+     '<select id="ent-fest" aria-label="Estado"><option value="">Todos los estados</option><option value="reg"'+(entF.est==='reg'?' selected':'')+'>Registradas</option><option value="mod"'+(entF.est==='mod'?' selected':'')+'>Modificadas</option><option value="can"'+(entF.est==='can'?' selected':'')+'>Canceladas</option></select>'+
+     '<button type="button" class="entx-clear" id="ent-clear"><i class="fas fa-rotate-left"></i> Limpiar filtros</button>'+
+    '</div>'+
+    '<div class="table-wrap entx-tw"><table class="entx-t" data-wx-sort="1"><thead><tr>'+th('folio','Entrada · recibió')+th('prov','Proveedor')+'<th>Documento</th>'+th('piezas','Piezas','num')+th('total','Total','num')+'<th>Estado</th><th class="entx-act"><span class="sr">Acciones</span></th></tr></thead><tbody id="ent-body"></tbody></table></div>'+
+    '<div class="entx-foot" id="ent-foot"></div>'+
+   '</div></div>';
   var draw=function(){
-    var q=entFilter.toLowerCase();
-    var rows=records.filter(function(r){var all=[r.folio,r.fecha,r.proveedor,r.remision,r.factura,r.recibio,(r.items||[]).map(function(i){return [i.clave,i.descripcion,i.partida,i.contrato,i.factura].join(' ')}).join(' ')].join(' ').toLowerCase();return !q||all.indexOf(q)>-1});
-    $('#ent-body').innerHTML=rows.map(function(r){var qty=(r.items||[]).reduce(function(a,i){return a+(Number(i.cantidad)||0)},0),total=(r.items||[]).reduce(function(a,i){return a+(Number(i.cantidad)||0)*(Number(i.costo)||0)},0);
-      return '<tr style="'+(r.status==='CANCELADA'?'opacity:.55;text-decoration:line-through':'')+'"><td><b>'+E(r.folio)+'</b>'+(r.status==='CANCELADA'?' <small>(CANCELADA)</small>':'')+'</td><td>'+E(r.fecha)+'</td><td>'+E(r.proveedor)+'</td><td>'+E(docsOf(r.items,r.remision))+'</td><td>'+((r.items||[]).length)+'</td><td>'+qty+'</td><td>'+money(total)+'</td><td>'+E(r.recibio)+'</td><td><button class="btn btn-outline btn-sm" data-ent-view="'+E(r.id)+'" title="Ver detalle"><i class="fas fa-eye"></i></button>'+(r.status!=='CANCELADA'&&isAdm()?' <button class="btn btn-outline btn-sm" data-ent-edit="'+E(r.id)+'" title="Modificar"><i class="fas fa-pen"></i></button>':'')+(r.status!=='CANCELADA'&&isAdm()?' <button class="btn btn-danger btn-sm" data-ent-del="'+E(r.id)+'" title="Cancelar entrada"><i class="fas fa-trash"></i></button>':'')+'</td></tr>'}).join('')||'<tr><td colspan="9" style="text-align:center;padding:20px">No hay entradas que coincidan</td></tr>';
-    Array.prototype.forEach.call(document.querySelectorAll('[data-ent-view]'),function(b){b.onclick=function(){viewEntrada(ext.entradas[this.dataset.entView])}});
-    Array.prototype.forEach.call(document.querySelectorAll('[data-ent-edit]'),function(b){b.onclick=function(){editEntrada(ext.entradas[this.dataset.entEdit])}});
-    Array.prototype.forEach.call(document.querySelectorAll('[data-ent-del]'),function(b){b.onclick=function(){cancelEntrada(ext.entradas[this.dataset.entDel])}});
+    var rows=entOrden(entFiltrar(all)),act=rows.filter(function(r){return r.status!=='CANCELADA'}),can=rows.length-act.length;
+    var sum={q:0,t:0,n:0,nv:0},porProv={};act.forEach(function(r){var x=entTot(r);sum.q+=x.q;sum.t+=x.t;sum.n+=x.n;sum.nv+=x.nv;var k=r.proveedor||'—';porProv[k]=(porProv[k]||0)+x.t});
+    var top=Object.keys(porProv).sort(function(a,b){return porProv[b]-porProv[a]})[0];
+    var k=function(l,v,s,cls){return '<div class="entx-kpi'+(cls?' '+cls:'')+'"><span>'+l+'</span><b>'+v+'</b><small>'+s+'</small></div>'};
+    $('#ent-kpis').innerHTML=k('Entradas · '+entPerTxt(),act.length,can?can+' cancelada'+(can>1?'s':''):'sin canceladas')+k('Importe recibido',money(sum.t),'sin IVA · canceladas no cuentan','entx-kpi-main')+k('Piezas que entraron',sum.q.toLocaleString('es-MX'),sum.n+(sum.n===1?' renglón':' renglones')+(sum.nv?' · '+sum.nv+' alta'+(sum.nv>1?'s':'')+' nueva'+(sum.nv>1?'s':''):''))+k('Proveedor principal',top?E(top):'—',top?money(porProv[top])+' · '+Object.keys(porProv).length+' proveedor'+(Object.keys(porProv).length>1?'es':''):'sin entradas');
+    var vis=rows.slice(0,entF.lim);
+    $('#ent-body').innerHTML=vis.map(function(r){var x=entTot(r),c=r.status==='CANCELADA';
+      return '<tr class="entx-row'+(c?' entx-can':'')+'" data-ent-open="'+E(r.id)+'" tabindex="0">'+
+       '<td data-l="Entrada"><b class="entx-folio">'+E(r.folio)+'</b><small class="entx-rec" title="Recibió: '+E(r.recibio||'')+'">'+entFecha(r.fecha)+(r.recibio?' · '+E(r.recibio):'')+'</small></td>'+
+       '<td data-l="Proveedor"><div class="entx-prov" title="'+E(r.proveedor||'')+'"><span class="entx-av" aria-hidden="true">'+E(entIni(r.proveedor))+'</span><div><b>'+E(r.proveedor||'—')+'</b>'+(r.rfc?'<small>'+E(r.rfc)+'</small>':'')+'</div></div></td>'+
+       '<td data-l="Documento">'+(entDocChips(r)||'—')+'</td>'+
+       '<td data-l="Piezas" class="num"><b class="entx-pz">'+x.q.toLocaleString('es-MX')+'</b><small title="'+x.n+' material(es)'+(x.nv?', '+x.nv+' nuevo(s) dado(s) de alta':'')+'">'+x.n+' mat.'+(x.nv?' · <span class="entx-new">'+x.nv+' nuevo'+(x.nv>1?'s':'')+'</span>':'')+'</small></td>'+
+       '<td data-l="Total" class="num"><b>'+money(x.t)+'</b></td>'+
+       '<td data-l="Estado">'+entEstChip(r)+'</td>'+
+       '<td class="entx-act"><button class="btn btn-outline btn-sm" data-ent-view="'+E(r.id)+'" title="Ver detalle" aria-label="Ver detalle de '+E(r.folio)+'"><i class="fas fa-eye"></i></button><button class="btn btn-outline btn-sm" data-ent-more="'+E(r.id)+'" title="Más acciones" aria-label="Más acciones de '+E(r.folio)+'" aria-haspopup="menu"><i class="fas fa-ellipsis"></i></button></td></tr>'}).join('')||
+      '<tr><td colspan="7" class="entx-empty"><i class="fas fa-box-open"></i><b>'+(all.length?'No hay entradas con estos filtros':'Aún no hay entradas registradas')+'</b><span>'+(all.length?'Cambia el periodo o limpia los filtros.':(canNew?'Registra la primera con «Nueva entrada».':''))+'</span></td></tr>';
+    $('#ent-foot').innerHTML=rows.length?'<span>Mostrando <b>'+vis.length+'</b> de <b>'+rows.length+'</b> entrada'+(rows.length>1?'s':'')+' · '+entPerTxt()+'</span>'+(rows.length>vis.length?'<button type="button" class="btn btn-outline btn-sm" id="ent-more">Ver '+Math.min(50,rows.length-vis.length)+' más</button>':'')+'<span class="entx-foot-t">Total activo: <b>'+money(sum.t)+'</b></span>':'';
+    if($('#ent-more'))$('#ent-more').onclick=function(){entF.lim+=50;draw()};
   };
-  $('#ent-q').oninput=function(){entFilter=this.value;draw()};
+  $('#ent-body').onclick=function(e){var b=e.target.closest('[data-ent-view],[data-ent-more]');
+    if(b&&b.dataset.entMore){e.stopPropagation();entMenu(b,ext.entradas[b.dataset.entMore]);return}
+    if(b&&b.dataset.entView){viewEntrada(ext.entradas[b.dataset.entView]);return}
+    var tr=e.target.closest('[data-ent-open]');if(tr&&!e.target.closest('button,a,input,select'))viewEntrada(ext.entradas[tr.dataset.entOpen])};
+  $('#ent-body').onkeydown=function(e){if(e.key==='Enter'&&e.target.dataset&&e.target.dataset.entOpen)viewEntrada(ext.entradas[e.target.dataset.entOpen])};
+  $('#ent-q').oninput=function(){entFilter=this.value;entF.lim=50;draw()};
+  Array.prototype.forEach.call(s.querySelectorAll('[data-per]'),function(b){b.onclick=function(){entF.per=this.dataset.per;entF.lim=50;rEntradas();if(entF.per==='rango'){var d=$('#ent-d1');if(d)d.focus()}}});
+  Array.prototype.forEach.call(s.querySelectorAll('[data-sort]'),function(b){b.onclick=function(){var k=this.dataset.sort;if(entF.sort===k)entF.dir=-entF.dir;else{entF.sort=k;entF.dir=(k==='prov'||k==='folio')?1:-1}rEntradas()}});
+  $('#ent-d1').onchange=function(){entF.desde=this.value;draw()};$('#ent-d2').onchange=function(){entF.hasta=this.value;draw()};
+  $('#ent-fprov').onchange=function(){entF.prov=this.value;entF.lim=50;draw()};
+  $('#ent-fdoc').onchange=function(){entF.doc=this.value;entF.lim=50;draw()};
+  $('#ent-fest').onchange=function(){entF.est=this.value;entF.lim=50;draw()};
+  $('#ent-clear').onclick=function(){entF={per:'todo',desde:'',hasta:'',prov:'',doc:'',est:'',sort:'fecha',dir:-1,lim:50};entFilter='';rEntradas()};
   if($('#ent-new'))$('#ent-new').onclick=function(){openEntrada()};
-  if($('#ent-xls'))$('#ent-xls').onclick=exportEntradas;
+  if($('#ent-xls'))$('#ent-xls').onclick=function(){exportEntradas(entOrden(entFiltrar(all)))};
   draw();
 }
 /* ===== ENTRADAS POR REMISIÓN v2 =====
@@ -513,7 +600,9 @@ function openEntrada(){
   if(!hasPerm('inventory.receive')){T('No tienes permiso para registrar entradas de materiales','error');return}
   entDraft=[];
   var provOpts=Object.keys(ext.prov||{}).map(function(k){return '<option>'+E(ext.prov[k].nombre)+'</option>'}).join('');
+  var ocOpts=Object.keys(ext.oc||{}).map(function(k){return ext.oc[k]}).filter(function(o){return o&&['Aprobada','Enviada','Entrega parcial','Recibida'].indexOf(o.estado)>-1}).sort(function(a,b){return Number(b.num)-Number(a.num)}).slice(0,200).map(function(o){return '<option value="OC-'+('000'+o.num).slice(-4)+'">'+E((o.nombre||'Orden')+' · '+((ext.prov[o.prov]||{}).nombre||'')+' · '+o.estado)+'</option>'}).join('');
   var m=mo('Nueva entrada por remisión',
+   '<div class="entx-sec"><span>1</span>Datos del documento</div>'+
    '<div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr))">'+
    F('Proveedor / razón social','<input id="en-prov" list="en-prov-list" maxlength="160" placeholder="Nombre del proveedor"><datalist id="en-prov-list">'+provOpts+'</datalist>')+
    F('RFC del proveedor','<input id="en-rfc" maxlength="20" placeholder="RFC">')+
@@ -521,12 +610,20 @@ function openEntrada(){
    F('Documento (se copia a cada material)','<div style="display:flex;gap:6px"><select id="en-doctipo" style="width:auto;flex:none">'+docOpts('Factura')+'</select><input id="en-factura" maxlength="80" placeholder="Número" style="flex:1;min-width:0"></div>')+
    F('Almacén / ubicación','<input id="en-almacen" maxlength="100" value="Almacén general">')+
    F('Recibió','<input id="en-recibio" maxlength="100" value="'+E(who())+'">')+
-   F('Referencia / orden relacionada (opcional)','<input id="en-ref" maxlength="100" placeholder="Sin orden de compra">')+
+   F('Referencia / orden relacionada (opcional)','<input id="en-ref" list="en-oc-list" maxlength="100" placeholder="Sin orden de compra"><datalist id="en-oc-list">'+ocOpts+'</datalist>')+
    (SVC()?F('Servicio (se copia a cada material)','<select id="en-servicio">'+window.svcOptionsHtml('')+'</select>'):'')+
-   '</div><div id="en-cap"></div><div id="en-items"></div>'+
-   F('Observaciones','<textarea id="en-notas" rows="2" maxlength="1000" placeholder="Estado del material, faltantes, daños, etc."></textarea>')+
-   '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button class="btn btn-outline" id="en-cancel">Cancelar</button><button class="btn btn-primary" id="en-save"><i class="fas fa-save"></i> Registrar entrada</button></div>',1320);
-  var tbl=itemsTable($('#en-items'),entDraft,true);
+   '</div>'+
+   '<div class="entx-sec"><span>2</span>Materiales que llegaron</div>'+
+   '<div id="en-cap"></div><div id="en-items"></div>'+
+   '<div class="entx-sec"><span>3</span>Observaciones</div>'+
+   F('Notas de la recepción (opcional)','<textarea id="en-notas" rows="2" maxlength="1000" placeholder="Estado del material, faltantes, daños, etc."></textarea>')+
+   '<div class="entx-savebar"><div id="en-sum" class="entx-sumbar"></div><button class="btn btn-outline" id="en-cancel">Cancelar</button><button class="btn btn-primary" id="en-save"><i class="fas fa-save"></i> Registrar entrada</button></div>',1320);
+  var sumBar=function(){var q=0,t=0,nv=0;entDraft.forEach(function(x){var c=Number(x.cantidad)||0;q+=c;t+=c*(Number(x.costo)||0);if(!x.pid)nv++});var el=$('#en-sum');if(el)el.innerHTML=entDraft.length?'<span><b>'+entDraft.length+'</b> material'+(entDraft.length>1?'es':'')+(nv?' ('+nv+' nuevo'+(nv>1?'s':'')+')':'')+'</span><span><b>'+q.toLocaleString('es-MX')+'</b> pieza'+(q===1?'':'s')+'</span><span class="entx-sumbar-t">Total <b>'+money(t)+'</b></span>':'<span>Aún no agregas materiales</span>'};
+  var tbl0=itemsTable($('#en-items'),entDraft,true,sumBar),tbl={draw:function(){tbl0.draw();sumBar()}};sumBar();
+  /* Proveedor del catálogo: llena su RFC. Orden de compra elegida: llena el proveedor. */
+  var provBy=function(n){var k=Object.keys(ext.prov||{}).find(function(id){return nrm(ext.prov[id].nombre)===nrm(n)});return k?ext.prov[k]:null};
+  $('#en-prov').addEventListener('change',function(){var v=provBy(this.value);if(v&&v.rfc&&!$('#en-rfc').value.trim())$('#en-rfc').value=v.rfc});
+  $('#en-ref').addEventListener('change',function(){var o=entOC({referencia:this.value});if(o&&!$('#en-prov').value.trim()){var v=ext.prov[o.prov];if(v){$('#en-prov').value=v.nombre||'';if(v.rfc&&!$('#en-rfc').value.trim())$('#en-rfc').value=v.rfc}}});
   itemCapture($('#en-cap'),{factura:function(){return $('#en-factura').value.trim()},facturaInput:$('#en-factura'),docTipo:function(){return $('#en-doctipo').value},docTipoInput:$('#en-doctipo'),onAdd:function(x){
     if(SVC()&&!x.servicio){var gs=$('#en-servicio')?window.svcNorm($('#en-servicio').value):'';if(gs&&gs!=='__NUEVO')x.servicio=gs;else{var lp=x.pid?findPid(x.pid):null;if(lp&&lp.servicio)x.servicio=lp.servicio}}
     var same=entDraft.find(function(y){return x.pid&&y.pid===x.pid&&y.factura===x.factura&&docTipoOf(y)===docTipoOf(x)&&Number(y.costo)===Number(x.costo)&&(window.svcSame?window.svcSame(y.servicio,x.servicio):true)&&lotOf(y)===lotOf(x)&&!!y.noCad===!!x.noCad});
@@ -654,25 +751,73 @@ function cancelEntrada(r){
     r.history=Array.isArray(r.history)?r.history:[];r.history.push({at:Date.now(),by:who(),action:'CANCELACION',beforeStatus:r.status});r.status='CANCELADA';r.cancelledAt=Date.now();r.cancelledBy=who();put('entradas',r.id,r);
     broadcastFullSync().then(function(){refreshInv();T('Entrada cancelada y existencias actualizadas');rEntradas()})}catch(err){console.error(err);T('No se pudo cancelar: '+err.message,'error')}
 }
+function entOC(r){var m=/OC-?\s*0*(\d+)/i.exec(String(r&&r.referencia||''));if(!m)return null;var n=+m[1];var k=Object.keys(ext.oc||{}).find(function(id){return Number(ext.oc[id]&&ext.oc[id].num)===n});return k?ext.oc[k]:null}
+function entHist(r){var h=[];var f=function(t){try{return new Date(t).toLocaleString('es-MX',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}catch(e){return ''}};
+  if(r.createdAt)h.push(['fa-circle-plus','Registrada',r.createdBy||r.recibio,f(r.createdAt)]);
+  (Array.isArray(r.history)?r.history:[]).forEach(function(x){if(x&&x.action&&x.action!=='CANCELACION')h.push(['fa-pen','Modificada',x.by,f(x.at)])});
+  if(r.updatedAt&&r.status!=='CANCELADA')h.push(['fa-pen','Última modificación',r.updatedBy,f(r.updatedAt)]);
+  if(r.status==='CANCELADA')h.push(['fa-ban','Cancelada',r.cancelledBy,f(r.cancelledAt)]);
+  return h}
 function viewEntrada(r){
   if(!r)return;
   if(!hasPerm('inventory.receipts.view')&&!hasPerm('inventory.receive')&&!hasPerm('inventory.receipts.edit')&&!hasPerm('inventory.receipts.delete')&&!isAdm()){T('No tienes permiso para consultar entradas','error');return}
-  var m=mo('Detalle '+E(r.folio),card('Datos de recepción','Proveedor: <b>'+E(r.proveedor)+'</b> · RFC: '+E(r.rfc)+' · Fecha: '+E(r.fecha)+' · Documentos: <b>'+E(docsOf(r.items,r.remision))+'</b> · Almacén: '+E(r.almacen)+' · Recibió: '+E(r.recibio)+' · Referencia: '+E(r.referencia)+(r.status==='CANCELADA'?' · <b style="color:#b42318">CANCELADA</b>':''))+
-  '<div id="ev-items"></div><p>Observaciones: '+E(r.notas)+'</p>'+
-  '<div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">'+(r.status!=='CANCELADA'&&typeof window.openEtiquetasLote==='function'&&hasPerm('labels.print')?'<button class="btn btn-outline" id="ev-etq"><i class="fas fa-tags"></i> Imprimir etiquetas</button>':'')+
-  (isAdm()&&r.status!=='CANCELADA'?'<button class="btn btn-outline" id="ev-edit"><i class="fas fa-pen"></i> Modificar</button><button class="btn btn-danger" id="ev-del"><i class="fas fa-ban"></i> Cancelar entrada</button>':'')+'</div>',1250);
-  if($('#ev-etq'))$('#ev-etq').onclick=function(){m.classList.remove('open');window.openEtiquetasLote((r.items||[]).map(function(x){return {pid:x.pid,copies:1,qty:x.cantidad}}))};
+  var x=entTot(r),oc=entOC(r),can=r.status==='CANCELADA';
+  var dato=function(l,v){return '<div class="entx-dato"><span>'+l+'</span><b>'+(v||'—')+'</b></div>'};
+  var b=function(id,ic,t,cls){return '<button class="btn '+(cls||'btn-outline')+'" id="'+id+'"><i class="fas '+ic+'"></i> '+t+'</button>'};
+  var m=mo('Entrada '+E(r.folio),
+   '<div class="entx-vh">'+entEstChip(r)+'<span>'+entFecha(r.fecha)+'</span>'+(entDocChips(r,6)||'')+'</div>'+
+   '<div class="entx-datos">'+dato('Proveedor',E(r.proveedor)+(r.rfc?'<small>RFC '+E(r.rfc)+'</small>':''))+dato('Recibió',E(r.recibio))+dato('Almacén / ubicación',E(r.almacen))+
+    dato('Orden relacionada',oc?'<a href="#" id="ev-oc">OC-'+('000'+oc.num).slice(-4)+(oc.nombre?' · '+E(oc.nombre):'')+'</a>':E(r.referencia))+'</div>'+
+   '<div class="entx-sum"><div><span>Materiales</span><b>'+x.n+'</b>'+(x.nv?'<small>'+x.nv+' nuevo'+(x.nv>1?'s':'')+' dado'+(x.nv>1?'s':'')+' de alta</small>':'')+'</div><div><span>Piezas</span><b>'+x.q.toLocaleString('es-MX')+'</b></div><div class="entx-sum-t"><span>Total</span><b>'+money(x.t)+'</b><small>sin IVA</small></div></div>'+
+   (can?'<div class="entx-alert"><i class="fas fa-ban"></i> Entrada cancelada: sus cantidades ya se descontaron del inventario con movimientos de salida en el Kardex.</div>':'')+
+   '<div id="ev-items"></div>'+
+   (r.notas?'<div class="entx-notas"><span>Observaciones</span>'+E(r.notas)+'</div>':'')+
+   '<details class="entx-hist"'+(can||r.status==='MODIFICADA'?' open':'')+'><summary>Historial</summary>'+entHist(r).map(function(h){return '<div><i class="fas '+h[0]+'"></i><b>'+h[1]+'</b> · '+E(h[2]||'—')+' <small>'+h[3]+'</small></div>'}).join('')+'</details>'+
+   '<div class="entx-vb">'+b('ev-print','fa-print','Imprimir comprobante')+
+    (!can&&typeof window.openEtiquetasLote==='function'&&hasPerm('labels.print')?b('ev-etq','fa-tags','Imprimir etiquetas'):'')+
+    ((hasPerm('kardex.view')||hasPerm('kardex.adjust'))?b('ev-kx','fa-book','Ver en Kardex'):'')+
+    '<span style="flex:1"></span>'+
+    (isAdm()&&!can?b('ev-edit','fa-pen','Modificar')+b('ev-del','fa-ban','Cancelar entrada','btn-danger'):'')+'</div>',1250);
   itemsTable($('#ev-items'),(r.items||[]).slice(),false);
-  if($('#ev-edit'))$('#ev-edit').onclick=function(){m.classList.remove('open');editEntrada(r)};
-  if($('#ev-del'))$('#ev-del').onclick=function(){m.classList.remove('open');cancelEntrada(r)};
+  var on=function(id,fn){var el=$('#'+id);if(el)el.onclick=fn};
+  on('ev-print',function(){printEntrada(r)});
+  on('ev-etq',function(){m.classList.remove('open');window.openEtiquetasLote((r.items||[]).map(function(x){return {pid:x.pid,copies:1,qty:x.cantidad}}))});
+  on('ev-kx',function(){entAccion('kx',r)});
+  on('ev-oc',function(e){e.preventDefault();m.classList.remove('open');if(typeof editOC==='function')editOC(oc)});
+  on('ev-edit',function(){m.classList.remove('open');editEntrada(r)});
+  on('ev-del',function(){m.classList.remove('open');cancelEntrada(r)});
 }
-function exportEntradas(){
+function printEntrada(r){
+  var w=window.open('','_blank');if(!w){T('Permite las ventanas emergentes para imprimir','error');return}
+  var x=entTot(r),cd=CAD(),oc=entOC(r);
+  var rows=(r.items||[]).map(function(i,k){var lt=cd?(i.noCad?'No caduca':(i.lote?E(i.lote)+(i.cad?' · '+E(String(i.cad).split('-').reverse().join('/')):''):'—')):'';
+    return '<tr><td>'+(k+1)+'</td><td>'+E(i.clave)+'</td><td>'+E(i.descripcion)+'</td><td>'+E(i.unidad)+'</td>'+(cd?'<td>'+lt+'</td>':'')+'<td>'+E(docText(i))+'</td><td class="n">'+(Number(i.cantidad)||0).toLocaleString('es-MX')+'</td><td class="n">'+money(i.costo)+'</td><td class="n">'+money((Number(i.cantidad)||0)*(Number(i.costo)||0))+'</td></tr>'}).join('');
+  w.document.write('<!doctype html><html lang="es"><head><meta charset="utf-8"><title>'+E(r.folio)+' · Entrada por remisión</title><style>body{font-family:Arial,sans-serif;padding:28px;font-size:12px;color:#111}h1{margin:0;font-size:18px;color:#064e3b}table{border-collapse:collapse;width:100%}.it th,.it td{border:1px solid #9ca3af;padding:5px 6px;text-align:left}.it th{background:#ecfdf5;font-size:11px}.n{text-align:right}.hd{display:flex;justify-content:space-between;border-bottom:3px solid #064e3b;padding-bottom:8px;margin-bottom:12px}.dt td{padding:3px 8px 3px 0;vertical-align:top}.tot{text-align:right;margin-top:10px;font-size:14px}.fir{display:flex;gap:60px;margin-top:60px}.fir div{flex:1;border-top:1px solid #111;text-align:center;padding-top:4px}.can{color:#b42318;font-weight:bold;font-size:16px;border:2px solid #b42318;display:inline-block;padding:2px 10px;margin-top:6px}@media print{body{padding:10px}}</style></head><body>'+
+   (typeof window.empresaEncabezado==='function'?window.empresaEncabezado():'')+
+   '<div class="hd"><div><h1>ENTRADA DE MATERIALES POR REMISIÓN</h1>'+(r.status==='CANCELADA'?'<div class="can">CANCELADA</div>':'')+'</div><div style="text-align:right"><b style="font-size:16px">'+E(r.folio)+'</b><br>Fecha: '+E(r.fecha)+'</div></div>'+
+   '<table class="dt"><tr><td><b>Proveedor:</b> '+E(r.proveedor)+'</td><td><b>RFC:</b> '+E(r.rfc||'—')+'</td></tr><tr><td><b>Documento(s):</b> '+E(docsOf(r.items,r.remision)||'—')+'</td><td><b>Almacén:</b> '+E(r.almacen||'—')+'</td></tr><tr><td><b>Recibió:</b> '+E(r.recibio||'—')+'</td><td><b>Orden relacionada:</b> '+(oc?'OC-'+('000'+oc.num).slice(-4):E(r.referencia||'—'))+'</td></tr></table>'+
+   '<table class="it" style="margin-top:12px"><thead><tr><th>#</th><th>Clave</th><th>Descripción</th><th>Unidad</th>'+(cd?'<th>Lote · Caducidad</th>':'')+'<th>Documento</th><th class="n">Cantidad</th><th class="n">Precio</th><th class="n">Importe</th></tr></thead><tbody>'+rows+'</tbody></table>'+
+   '<div class="tot">'+x.n+' material(es) · '+x.q.toLocaleString('es-MX')+' pieza(s) · <b>Total: '+money(x.t)+'</b>'+(typeof letras==='function'?'<br><small>'+letras(x.t)+'</small>':'')+'</div>'+
+   (r.notas?'<p><b>Observaciones:</b> '+E(r.notas)+'</p>':'')+
+   '<div class="fir"><div>Entregó (proveedor)</div><div>Recibió<br>'+E(r.recibio||'')+'</div></div>'+
+   '<script>window.onload=function(){setTimeout(function(){window.print()},250)}<\/script></body></html>');
+  w.document.close()}
+function exportEntradas(lista){
   if(!hasPerm('reports.export')){T('No tienes permiso para exportar reportes','error');return}
   if(typeof ExcelJS==='undefined'){T('El módulo de Excel aún no carga; reintenta','error');return}
+  var recs=Array.isArray(lista)?lista:entRecords();
+  if(!recs.length){T('No hay entradas para exportar con estos filtros','warning');return}
   var wb=new ExcelJS.Workbook(),ws=wb.addWorksheet('Entradas por remisión');
-  ws.columns=[['Entrada',22],['Fecha',13],['Proveedor',30],['RFC',18],['Almacén',20],['Clave',16],['Partida',14],['Contrato',18],['Descripción',42],['Unidad',12],['Precio',14],['Cantidad',12],['Importe',16],['Tipo documento',14],['No. factura / remisión',22],['Recibió',22],['Observaciones',32],['Estado',14]].map(function(c){return{header:c[0],width:c[1]}});
-  Object.keys(ext.entradas||{}).forEach(function(k){var r=ext.entradas[k];(r.items||[]).forEach(function(x){ws.addRow([r.folio,r.fecha,r.proveedor,r.rfc,r.almacen,x.clave,x.partida,x.contrato,x.descripcion,x.unidad,x.costo,x.cantidad,x.cantidad*x.costo,docTipoOf(x),x.factura||r.factura,r.recibio,r.notas,r.status||'REGISTRADA'])})});
-  ws.getRow(1).font={bold:true};wb.xlsx.writeBuffer().then(function(b){dl(new Blob([b],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),'entradas-remision-'+today()+'.xlsx');T('Excel de entradas generado')});
+  ws.columns=[['Entrada',22],['Fecha',13],['Proveedor',30],['RFC',18],['Almacén',20],['Clave',16],['Partida',14],['Contrato',18],['Descripción',42],['Unidad',12],['Precio',14],['Cantidad',12],['Importe',16],['Tipo documento',14],['No. factura / remisión',22],['Recibió',22],['Observaciones',32],['Estado',14],['Lote',16],['Caducidad',13],['Servicio',18],['Orden relacionada',18]].map(function(c){return{header:c[0],width:c[1]}});
+  var porProv={};
+  recs.forEach(function(r){var st=r.status||'REGISTRADA';(r.items||[]).forEach(function(x){var imp=(Number(x.cantidad)||0)*(Number(x.costo)||0);ws.addRow([r.folio,r.fecha,r.proveedor,r.rfc,r.almacen,x.clave,x.partida,x.contrato,x.descripcion,x.unidad,Number(x.costo)||0,Number(x.cantidad)||0,imp,docTipoOf(x),x.factura||r.factura,r.recibio,r.notas,st,x.noCad?'No caduca':(x.lote||''),x.noCad?'':(x.cad||''),x.servicio||'',r.referencia||'']);
+    if(st!=='CANCELADA'){var k=r.proveedor||'—',p=porProv[k]=porProv[k]||{e:{},n:0,q:0,t:0};p.e[r.id]=1;p.n++;p.q+=Number(x.cantidad)||0;p.t+=imp}})});
+  ['K','M'].forEach(function(c){ws.getColumn(c).numFmt='"$"#,##0.00'});
+  ws.getRow(1).font={bold:true};ws.views=[{state:'frozen',ySplit:1}];ws.autoFilter={from:'A1',to:'V1'};
+  var w2=wb.addWorksheet('Por proveedor');w2.columns=[['Proveedor',34],['Entradas',11],['Renglones',11],['Piezas',12],['Importe',16]].map(function(c){return{header:c[0],width:c[1]}});
+  Object.keys(porProv).sort(function(a,b){return porProv[b].t-porProv[a].t}).forEach(function(k){var p=porProv[k];w2.addRow([k,Object.keys(p.e).length,p.n,p.q,p.t])});
+  w2.getColumn('E').numFmt='"$"#,##0.00';w2.getRow(1).font={bold:true};
+  wb.xlsx.writeBuffer().then(function(b){dl(new Blob([b],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),'entradas-remision-'+today()+'.xlsx');T('Excel de entradas generado ('+recs.length+' entrada'+(recs.length>1?'s':'')+')')});
 }
 function defaultUsers(){return(typeof users!=='undefined'?users:[]).filter(function(u){return u.active!==false&&Object.keys(DEF).some(function(k){return u.passHash===DEF[k]})})}
 function strength(p){var s=0;if(p.length>=8)s++;if(p.length>=12)s++;if(/[a-z]/.test(p)&&/[A-Z]/.test(p))s++;if(/\d/.test(p))s++;if(/[^A-Za-z0-9]/.test(p))s++;return s}
