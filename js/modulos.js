@@ -364,12 +364,15 @@ function itemCapture(host,opts){
     if(g('nocad')){g('nocad').checked=!!p.noCaduca;ncSync()}
     if(!g('costo').value||Number(g('costo').value)===0)g('costo').value=Number(p.precio)||0;
     g('sug').style.display='none';lockDesc(true);showLink();g('cantidad').focus();g('cantidad').select()}
+  var hi=-1; /* sugerencia resaltada con las flechas */
+  function paintHi(){Array.prototype.forEach.call(g('sug').querySelectorAll('[data-sg]'),function(d,i){d.style.background=i===hi?'var(--brand-soft,#ecfdf5)':''});var a=g('sug').querySelector('[data-sg="'+hi+'"]');if(a&&a.scrollIntoView)a.scrollIntoView({block:'nearest'})}
   function drawSug(field){
+    hi=-1;
     if(linked){g('sug').style.display='none';return}
     shown=suggest(field,g(field).value);
     var box=g('sug');
     if(!shown.length){box.style.display='none';showLink();return}
-    box.innerHTML='<div style="padding:6px 10px;font-size:12px;color:#667085;border-bottom:1px solid #eef0f3">'+shown.length+(shown.length===12?'+':'')+' material(es) existente(s) · haz clic para elegir</div>'+shown.map(function(p,i){
+    box.innerHTML='<div style="padding:6px 10px;font-size:12px;color:#667085;border-bottom:1px solid #eef0f3">'+shown.length+(shown.length===12?'+':'')+' material(es) existente(s) parecido(s) · haz clic (o usa ↑ ↓ y Enter) para elegir uno; si es un material distinto, sigue escribiendo</div>'+shown.map(function(p,i){
       return '<div data-sg="'+i+'" style="padding:7px 10px;border-bottom:1px solid #eef0f3;cursor:pointer"><b style="color:var(--primary-dark,#047857)">'+E(p.clave||'—')+'</b> · '+E(p.descripcion)+'<div style="font-size:12px;color:#667085">Partida: '+E(p.partida||'—')+' · Contrato: '+E(p.contrato||'—')+' · Unidad: '+E(p.unidad||'—')+' · Precio: '+money(p.precio)+' · Existencia: <b>'+(Number(p.cantidad)||0)+'</b></div></div>'}).join('');
     box.style.display='block';
     Array.prototype.forEach.call(box.querySelectorAll('[data-sg]'),function(d){d.onmouseenter=function(){this.style.background='var(--brand-soft,#ecfdf5)'};d.onmouseleave=function(){this.style.background=''};d.onclick=function(){pick(shown[+this.dataset.sg])}});
@@ -377,7 +380,15 @@ function itemCapture(host,opts){
   ['clave','descripcion','partida'].forEach(function(f){var el=g(f);
     el.addEventListener('input',function(){drawSug(f)});
     el.addEventListener('focus',function(){if(this.value.trim())drawSug(f)});
-    el.addEventListener('keydown',function(e){if(e.key==='Enter'&&shown.length&&g('sug').style.display!=='none'){e.preventDefault();pick(shown[0])}if(e.key==='Escape')g('sug').style.display='none'})});
+    el.addEventListener('keydown',function(e){
+      var open=shown.length&&g('sug').style.display!=='none';
+      if(open&&(e.key==='ArrowDown'||e.key==='ArrowUp')){e.preventDefault();hi=e.key==='ArrowDown'?Math.min(shown.length-1,hi+1):Math.max(-1,hi-1);paintHi();return}
+      if(e.key==='Enter'&&open){e.preventDefault();
+        /* Enter solo elige uno que el usuario resaltó con las flechas, o uno idéntico a lo escrito;
+           un material solo PARECIDO nunca se elige por sí solo (antes se unía con el primero de la lista). */
+        var v=nrm(this.value),ex=shown.filter(function(p){return nrm(p[f])===v});
+        if(hi>=0)pick(shown[hi]);else if(ex.length===1)pick(ex[0]);else g('sug').style.display='none';return}
+      if(e.key==='Escape')g('sug').style.display='none'})});
   ['contrato','unidad'].forEach(function(f){g(f).addEventListener('input',showLink)});
   /* lector de códigos: llena la clave y, si coincide exacto con un material, lo elige */
   host.querySelector('#'+ID+'-scan').onclick=function(){
@@ -410,6 +421,10 @@ function itemCapture(host,opts){
     if(!linked){ /* si ya existe un material idéntico, se enlaza en lugar de duplicarlo */
       var same=prods().find(function(p){return nrm(p.clave)===nrm(x.clave)&&nrm(p.descripcion)===nrm(x.descripcion)});
       if(same){linked=same;T('Ese material ya existe en el inventario: se enlazó al existente')}}
+    if(linked&&(nrm(x.clave)!==nrm(linked.clave)||nrm(x.descripcion)!==nrm(linked.descripcion))){
+      /* Solo el administrador puede llegar aquí (para los demás los datos están bloqueados) */
+      if(confirm('Este renglón está enlazado al material existente:\n«'+(linked.clave||'')+' · '+(linked.descripcion||'')+'»\n\npero cambiaste la clave o la descripción a:\n«'+x.clave+' · '+x.descripcion+'»\n\nAceptar = darlo de alta como MATERIAL NUEVO (el existente no se modifica).\nCancelar = sumarlo al material existente y cambiarle su clave/descripción.')){linked=null}
+    }
     if(!linked&&!(isAdm()||hasPerm('inventory.create'))){T('El material no existe en el inventario y no tienes permiso para darlo de alta. Elige uno existente o pide al administrador.','error');return}
     if(linked){x.pid=pidOf(linked);if(!isAdm())DESC_FIELDS.forEach(function(f){x[f]=String(linked[f]==null?'':linked[f])})}else{x.pid=null;x.nuevo=true}
     opts.onAdd(x);reset();g('clave').focus()};
@@ -522,7 +537,8 @@ function openEntrada(){
       if(CAD()){var ce=window.cadValidar(x.lote,x.cad,x.noCad,x.clave);if(ce){T(ce,'error');return}}}
     if(CAD()&&!window.cadAvisoCaducidad(entDraft.map(function(x){return {lote:x.lote,cad:x.cad,noCad:x.noCad,etq:x.clave}})))return;
     var id=uid(),folio='ENT-'+today().replace(/-/g,'')+'-'+id.slice(-5),now=Date.now();
-    if(almId()!=='ALM1'&&typeof almReserveFolio==='function'){try{folio=await almReserveFolio()}catch(e){console.error(e);T('No se pudo reservar el folio consecutivo','error');return}}
+    /* Las entradas por remisión llevan su propio folio ENT-… en todos los almacenes:
+       nunca consumen un folio F-### (esos son solo para ventas y vales). */
     var facturas=entDraft.map(function(x){return x.factura}).filter(function(v,i,a){return v&&a.indexOf(v)===i});
     var record={id:id,folio:folio,proveedor:proveedor,rfc:$('#en-rfc').value.trim(),remision:docsOf(entDraft),fecha:fecha,factura:$('#en-factura').value.trim()||facturas.join(', '),docTipo:$('#en-doctipo').value==='Remisión'?'Remisión':'Factura',almacen:$('#en-almacen').value.trim(),recibio:$('#en-recibio').value.trim(),referencia:$('#en-ref').value.trim(),notas:$('#en-notas').value.trim(),createdAt:now,createdBy:who(),status:'REGISTRADA',v:2};
     try{
