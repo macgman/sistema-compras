@@ -349,17 +349,17 @@ function itemCapture(host,opts){
    '<button class="btn btn-primary" id="'+ID+'-add" type="button"><i class="fas fa-plus"></i> Agregar</button></div>'+
    '<div id="'+ID+'-link" style="font-size:13px;margin-top:6px"></div>'+
    '<div id="'+ID+'-sug" style="display:none;border:1px solid #d9dee5;border-radius:8px;max-height:260px;overflow:auto;margin-top:6px;background:#fff"></div></div>';
-  var g=function(f){return host.querySelector('#'+ID+'-'+f)},linked=null,shown=[];
+  var g=function(f){return host.querySelector('#'+ID+'-'+f)},linked=null,shown=[],forzar=false; /* forzar: el usuario pidió darlo de alta como material NUEVO aunque exista uno igual */
   /* Usuarios que no son administradores no cambian los datos de un material existente */
   function lockDesc(on){DESC_FIELDS.forEach(function(f){var el=g(f);el.readOnly=!!on&&!isAdm();el.style.background=on&&!isAdm()?'#f3f4f6':''})}
   function showLink(){
     var b=g('link');
     if(linked){b.innerHTML='<span style="color:#059669;font-weight:700"><i class="fas fa-link"></i> Material existente</span> · existencia actual: <b>'+(Number(linked.cantidad)||0)+'</b> '+E(linked.unidad||'')+(isAdm()?' <small>(como administrador, si cambias clave, partida, contrato, descripción o unidad también se actualiza en el inventario)</small>':'')+' · <a href="#" id="'+ID+'-unl" style="color:#b42318">quitar enlace (dar de alta como nuevo)</a>';
-      host.querySelector('#'+ID+'-unl').onclick=function(e){e.preventDefault();linked=null;lockDesc(false);showLink()}}
-    else{var any=DESC_FIELDS.some(function(f){return g(f).value.trim()});b.innerHTML=any?'<span style="color:#b54708;font-weight:700"><i class="fas fa-circle-plus"></i> Material nuevo</span> · se dará de alta en el inventario al guardar':''}}
+      host.querySelector('#'+ID+'-unl').onclick=function(e){e.preventDefault();linked=null;forzar=true;lockDesc(false);showLink()}}
+    else{var any=DESC_FIELDS.some(function(f){return g(f).value.trim()});b.innerHTML=any?'<span style="color:#b54708;font-weight:700"><i class="fas fa-circle-plus"></i> Material nuevo</span> · se dará de alta en el inventario al guardar'+(forzar?' <b>como otro material</b>, aunque exista uno igual (por ejemplo, otro precio u otro proveedor)':''):''}}
   function ncSync(){var nc=g('nocad');if(!nc)return;['lote','cad'].forEach(function(f){var el=g(f);el.disabled=nc.checked;if(nc.checked)el.value='';el.style.opacity=nc.checked?'.5':''})}
   if(g('nocad'))g('nocad').onchange=ncSync;
-  function pick(p){linked=p;
+  function pick(p){linked=p;forzar=false;
     DESC_FIELDS.forEach(function(f){g(f).value=p[f]==null?'':String(p[f])});
     if(g('nocad')){g('nocad').checked=!!p.noCaduca;ncSync()}
     if(!g('costo').value||Number(g('costo').value)===0)g('costo').value=Number(p.precio)||0;
@@ -405,7 +405,7 @@ function itemCapture(host,opts){
   if(opts.facturaInput)opts.facturaInput.addEventListener('input',syncFactura);
   if(opts.docTipoInput)opts.docTipoInput.addEventListener('change',syncFactura);
   syncFactura();
-  function reset(){linked=null;lockDesc(false);['clave','partida','contrato','descripcion','unidad','costo'].forEach(function(f){g(f).value=''});g('cantidad').value='1';
+  function reset(){linked=null;forzar=false;lockDesc(false);['clave','partida','contrato','descripcion','unidad','costo'].forEach(function(f){g(f).value=''});g('cantidad').value='1';
     if(g('nocad')){g('lote').value='';g('cad').value='';g('nocad').checked=false;ncSync()}g('factura').value='';syncFactura();g('sug').style.display='none';showLink()}
   g('add').onclick=function(){
     if(!g('factura').value.trim())syncFactura();
@@ -418,15 +418,17 @@ function itemCapture(host,opts){
     if(g('nocad')){if(g('nocad').checked)x.noCad=true;
       if(!x.noCad){x.lote=fx(g('lote').value).toUpperCase();x.cad=window.cadNorm(g('cad').value);if(!x.lote)delete x.lote;if(!x.cad)delete x.cad}
       var ce=window.cadValidar(x.lote,x.cad,x.noCad);if(ce){T(ce,'error');(x.noCad?g('cantidad'):(!x.lote?g('lote'):g('cad'))).focus();return}}
-    if(!linked){ /* si ya existe un material idéntico, se enlaza en lugar de duplicarlo */
+    if(!linked&&!forzar){ /* ya existe un material igual: se pregunta si sumarlo o darlo de alta como otro */
       var same=prods().find(function(p){return nrm(p.clave)===nrm(x.clave)&&nrm(p.descripcion)===nrm(x.descripcion)});
-      if(same){linked=same;T('Ese material ya existe en el inventario: se enlazó al existente')}}
+      if(same){
+        if(confirm('Ya existe un material igual en el inventario:\n«'+(same.clave||'')+' · '+(same.descripcion||'')+'»\nExistencia: '+(Number(same.cantidad)||0)+' '+(same.unidad||'')+' · Precio: '+money(same.precio)+'\n\nAceptar = sumar esta entrada a ese material.\nCancelar = darlo de alta como OTRO material (por ejemplo, otro precio u otro proveedor).'))linked=same;
+        else forzar=true}}
     if(linked&&(nrm(x.clave)!==nrm(linked.clave)||nrm(x.descripcion)!==nrm(linked.descripcion))){
       /* Solo el administrador puede llegar aquí (para los demás los datos están bloqueados) */
-      if(confirm('Este renglón está enlazado al material existente:\n«'+(linked.clave||'')+' · '+(linked.descripcion||'')+'»\n\npero cambiaste la clave o la descripción a:\n«'+x.clave+' · '+x.descripcion+'»\n\nAceptar = darlo de alta como MATERIAL NUEVO (el existente no se modifica).\nCancelar = sumarlo al material existente y cambiarle su clave/descripción.')){linked=null}
+      if(confirm('Este renglón está enlazado al material existente:\n«'+(linked.clave||'')+' · '+(linked.descripcion||'')+'»\n\npero cambiaste la clave o la descripción a:\n«'+x.clave+' · '+x.descripcion+'»\n\nAceptar = darlo de alta como MATERIAL NUEVO (el existente no se modifica).\nCancelar = sumarlo al material existente y cambiarle su clave/descripción.')){linked=null;forzar=true}
     }
     if(!linked&&!(isAdm()||hasPerm('inventory.create'))){T('El material no existe en el inventario y no tienes permiso para darlo de alta. Elige uno existente o pide al administrador.','error');return}
-    if(linked){x.pid=pidOf(linked);if(!isAdm())DESC_FIELDS.forEach(function(f){x[f]=String(linked[f]==null?'':linked[f])})}else{x.pid=null;x.nuevo=true}
+    if(linked){x.pid=pidOf(linked);if(!isAdm())DESC_FIELDS.forEach(function(f){x[f]=String(linked[f]==null?'':linked[f])})}else{x.pid=null;x.nuevo=true;if(forzar)x.forzarNuevo=true}
     opts.onAdd(x);reset();g('clave').focus()};
   showLink();
   return {reset:reset}}
@@ -486,13 +488,19 @@ function itemsTable(host,list,editable,onChange){
   draw();return {draw:draw}}
 
 /* Da de alta o enlaza y suma al inventario un renglón (alta nueva o agregado en modificación) */
+var _altasRem=null; /* materiales dados de alta durante el guardado de una remisión */
 function ingresarRenglon(x,rec,now){
   var p=x.pid?findPid(x.pid):null;
   if(x.pid&&!p)throw new Error('El material '+x.clave+' ya no existe en el inventario');
   /* Material nuevo repetido en la misma remisión (por ejemplo, dividido en dos lotes): se usa el que ya se dio de alta */
-  if(!p&&!x.pid){var ya=prods().find(function(q){return nrm(q.clave)===nrm(x.clave)&&nrm(q.descripcion)===nrm(x.descripcion)});if(ya){p=ya;x.pid=pidOf(ya)}}
+  var kNuevo=nrm(x.clave)+'|'+nrm(x.descripcion);
+  if(!p&&!x.pid){
+    var ya=_altasRem&&_altasRem[kNuevo]?findPid(_altasRem[kNuevo]):null; /* ya se dio de alta en esta misma remisión (p. ej. otro lote) */
+    /* Si el usuario pidió darlo de alta como OTRO material, no se une con uno anterior igual */
+    if(!ya&&!x.forzarNuevo)ya=prods().find(function(q){return nrm(q.clave)===nrm(x.clave)&&nrm(q.descripcion)===nrm(x.descripcion)});
+    if(ya){p=ya;x.pid=pidOf(ya)}}
   if(!p){p={id:newProductId(),clave:x.clave,descripcion:x.descripcion,unidad:x.unidad,precio:Number(x.costo)||0,cantidad:0,factura:x.factura,partida:x.partida,contrato:x.contrato,fecha_entrada:rec.fecha,bloqueado:false,updatedAt:now};
-    products.push(p);x.pid=pidOf(p);x.nuevo=true}
+    products.push(p);x.pid=pidOf(p);x.nuevo=true;if(_altasRem)_altasRem[kNuevo]=x.pid}
   else if(isAdm())DESC_FIELDS.forEach(function(f){if(x[f]!=null&&String(x[f]).trim()!=='')p[f]=x[f]});
   var before=Number(p.cantidad)||0;p.cantidad=before+Number(x.cantidad);p.precio=Number(x.costo)||0;p.factura=x.factura||rec.factura||'';p.fecha_entrada=rec.fecha;p.updatedAt=now;
   if(x.servicio&&typeof window.svcAsignar==='function')window.svcAsignar(p,x.servicio);
@@ -543,7 +551,7 @@ function openEntrada(){
     var record={id:id,folio:folio,proveedor:proveedor,rfc:$('#en-rfc').value.trim(),remision:docsOf(entDraft),fecha:fecha,factura:$('#en-factura').value.trim()||facturas.join(', '),docTipo:$('#en-doctipo').value==='Remisión'?'Remisión':'Factura',almacen:$('#en-almacen').value.trim(),recibio:$('#en-recibio').value.trim(),referencia:$('#en-ref').value.trim(),notas:$('#en-notas').value.trim(),createdAt:now,createdBy:who(),status:'REGISTRADA',v:2};
     try{
       var altas=0;
-      entDraft.forEach(function(x){var wasNew=!x.pid;ingresarRenglon(x,record,now);if(wasNew)altas++});
+      _altasRem={};try{entDraft.forEach(function(x){var wasNew=!x.pid;ingresarRenglon(x,record,now);if(wasNew)altas++})}finally{_altasRem=null}
       record.items=entDraft.map(function(x){return Object.assign({},x)});
       put('entradas',id,record);
       if(typeof window.almRegisterFolioUse==='function')window.almRegisterFolioUse(folio,'Entrada por remisión');
@@ -626,7 +634,7 @@ function editEntrada(r){
           addMov(op.delta>0?'ENTRADA':'SALIDA',p.id,Math.abs(op.delta),note,r.folio,'',Object.assign({stockBefore:before,unitCost:Number(d.costo)||0,fecha_factura:rec.fecha,partida:d.partida,contrato:d.contrato,clave:d.clave,desc:d.descripcion,kardexSource:'CORRECCION_REMISION'},
             op.delta>0?(lotOf(d)?{lote:d.lote,cad:window.cadNorm(d.cad)}:{}):lotSel(d,-op.delta)))}
         p.updatedAt=now});
-      draft.forEach(function(x){if(!x._lid)ingresarRenglon(x,rec,now)});
+      _altasRem={};try{draft.forEach(function(x){if(!x._lid)ingresarRenglon(x,rec,now)})}finally{_altasRem=null}
       r.history=Array.isArray(r.history)?r.history:[];
       r.history.push({at:now,by:who(),action:'MODIFICACION',before:{proveedor:r.proveedor,remision:r.remision,fecha:r.fecha,factura:r.factura,items:JSON.parse(JSON.stringify(r.items||[]))}});
       r.proveedor=rec.proveedor;r.rfc=$('#ee-rfc').value.trim();r.remision=rec.remision;r.fecha=rec.fecha;r.factura=rec.factura;r.docTipo=$('#ee-doctipo').value==='Remisión'?'Remisión':'Factura';r.almacen=$('#ee-almacen').value.trim();r.recibio=$('#ee-recibio').value.trim();r.referencia=$('#ee-ref').value.trim();r.notas=$('#ee-notas').value.trim();
