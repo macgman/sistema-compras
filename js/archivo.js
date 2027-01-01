@@ -105,7 +105,7 @@
     } else {
       var isVale = tab === 'valesManuales';
       h = '<table class="data-table"><thead><tr><th>Folio</th><th>Fecha</th><th>Solicitante</th><th style="text-align:right">Piezas</th><th></th></tr></thead><tbody>' +
-        shown.map(function (v) { return '<tr><td><b>' + esc(v.folio) + '</b></td><td>' + fmtDate(dateMs(tab, v)) + '</td><td>' + esc(solicitante(v)) + '</td><td style="text-align:right">' + piezas(v) + '</td><td><button class="btn btn-outline btn-sm" data-ver="' + (isVale ? 'vale' : 'venta') + '" data-id="' + esc(v.id) + '"><i class="fas fa-eye"></i> Ver</button></td></tr>'; }).join('') + '</tbody></table>';
+        shown.map(function (v) { return '<tr><td><b>' + esc(v.folio) + '</b></td><td>' + fmtDate(dateMs(tab, v)) + '</td><td>' + esc(solicitante(v)) + '</td><td style="text-align:right">' + piezas(v) + '</td><td style="white-space:nowrap"><button class="btn btn-outline btn-sm" data-ver="' + (isVale ? 'vale' : 'venta') + '" data-id="' + esc(v.id) + '"><i class="fas fa-eye"></i> Ver</button>' + (isAdmin() ? ' <button class="btn btn-primary btn-sm" data-corr="' + (isVale ? 'vale' : 'venta') + '" data-id="' + esc(v.id) + '"><i class="fas fa-edit"></i> Modificar</button>' : '') + (Array.isArray(v.archivoCorrecciones) && v.archivoCorrecciones.length ? ' <span title="Corregido después del cierre" style="font-size:11px;font-weight:800;color:#92400e">CORREGIDO</span>' : '') + '</td></tr>'; }).join('') + '</tbody></table>';
     }
     if (!rows.length) h = '<p style="padding:14px;color:var(--text-muted,#64748b)">' + (st.q ? 'Sin resultados para la búsqueda.' : 'No hay registros de este tipo en ' + st.anio + '.') + '</p>';
     else if (rows.length > shown.length) h += '<p style="padding:8px 4px;font-size:.82rem;color:var(--text-muted,#64748b)">Se muestran 300 de ' + rows.length + '. Usa la búsqueda o exporta a Excel para ver todo.</p>';
@@ -191,7 +191,7 @@
     if (q) q.oninput = function () { st.q = q.value; var t = sec.querySelector('#arc-table'); if (t) t.innerHTML = tableHtml(st.tab); bindVer(sec); };
     var x = sec.querySelector('#arc-xls'); if (x) x.onclick = exportExcel;
     var s = sec.querySelector('#arc-cierre'); if (s) s.onchange = render;
-    var c = sec.querySelector('#arc-cerrar'); if (c) c.onclick = function () { cerrarAnio(Number(sec.querySelector('#arc-cierre').value)); };
+    var c = sec.querySelector('#arc-cerrar'); if (c) c.onclick = function () { window.compraCerrarAnio(Number(sec.querySelector('#arc-cierre').value)); };
     bindVer(sec);
   }
   function bindVer(sec) {
@@ -201,6 +201,12 @@
         var v = (st.data[tab] || []).find(function (x) { return String(x.id) === b.dataset.id; });
         if (!v) return;
         if (tab === 'ventas') viewVenta(v.id, v); else viewValeManual(v.id, v);
+      };
+    });    sec.querySelectorAll('[data-corr]').forEach(function (b) {
+      b.onclick = function () {
+        var tab = b.dataset.corr === 'vale' ? 'valesManuales' : 'ventas';
+        var v = (st.data[tab] || []).find(function (x) { return String(x.id) === b.dataset.id; });
+        if (v && window.compraCorregirArchivo) window.compraCorregirArchivo(Object.assign({}, v, { _alm: alm(), _col: tab, _anio: st.anio }));
       };
     });
   }
@@ -355,6 +361,263 @@
   }
   window.compraCerrarAnio = cerrarAnio;
   window.compraArchivoLoadYear = loadYear;
+
+  /* =============================================================
+     AÑOS CERRADOS EN EL HISTORIAL DE COMPRAS + CORRECCIÓN (solo administrador)
+     · El Historial ofrece «Año en curso» o un año cerrado. Un año cerrado se lee
+       del archivo de CADA almacén (el que no se pueda leer se avisa).
+     · Corregir un registro archivado (solo administrador): cambia sus datos y
+       cantidades; la diferencia se aplica HOY con un movimiento del Kardex
+       («Corrección de año cerrado»), así existencias y Kardex quedan cuadrados.
+     ============================================================= */
+  var ALMS = [['ALM1', 'Almacén principal'], ['ALM2', 'Almacén nuevo']];
+  function almName(a) { var f = ALMS.find(function (x) { return x[0] === a; }); return f ? f[1] : String(a || ''); }
+  function archBase(a) { return a === 'ALM1' ? 'compraPro/ext/' + room() + '/archivo' : 'compraPro/almacenes/' + room() + '/' + a + '/archivo'; }
+  function isAdmin() { try { return !!currentUser && (currentUser.role === 'admin' || currentUser.role === 'master'); } catch (e) { return false; } }
+  function money2(n) { return '$' + (Number(n) || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  var hv = { years: null, loadingYears: false, cache: {}, loading: null };
+
+  async function hvLoadYears() {
+    if (hv.loadingYears || !isOnline()) return;
+    hv.loadingYears = true;
+    var ys = {};
+    var c = window.compraCorte ? window.compraCorte() : { info: null };
+    if (c && c.info && c.info.anio) ys[c.info.anio] = 1;
+    for (var i = 0; i < ALMS.length; i++) {
+      try {
+        var r = await fbWithTimeout(firebaseDB.ref(archBase(ALMS[i][0]) + '/indice').once('value'), 15000);
+        var v = r && !r.__timeout ? (r.val() || {}) : {};
+        Object.keys(v).forEach(function (y) { if (/^\d{4}$/.test(y)) ys[y] = 1; });
+      } catch (e) { /* sin acceso a ese almacén */ }
+    }
+    hv.years = Object.keys(ys).map(Number).sort(function (a, b) { return b - a; });
+    hv.loadingYears = false;
+    hvPaintSelect();
+  }
+  function hvPaintSelect() {
+    var tb = document.querySelector('#section-historial-ventas .toolbar');
+    if (!tb) return;
+    var sel = document.getElementById('hv-anio');
+    if (!sel) {
+      sel = document.createElement('select');
+      sel.id = 'hv-anio'; sel.title = 'Año a consultar';
+      sel.setAttribute('aria-label', 'Año a consultar');
+      sel.onchange = function () { if (typeof filterHistorialVentas === 'function') filterHistorialVentas(); else renderHistorialVentas(); };
+      var sort = document.getElementById('hv-sort');
+      if (sort && sort.parentNode === tb) tb.insertBefore(sel, sort); else tb.appendChild(sel);
+    }
+    var cur = sel.value, y0 = new Date().getFullYear();
+    var opts = '<option value="">Año en curso (' + y0 + ')</option>' + (hv.years || []).map(function (y) { return '<option value="' + y + '">' + y + ' · año cerrado (archivo)</option>'; }).join('');
+    if (sel.innerHTML !== opts) { sel.innerHTML = opts; sel.value = (hv.years || []).indexOf(Number(cur)) >= 0 ? cur : ''; }
+    sel.style.display = (hv.years && hv.years.length) ? '' : 'none';
+  }
+  window.compraHvArchivoActivo = function () { var s = document.getElementById('hv-anio'); return !!(s && s.value); };
+
+  async function hvLoad(y, force) {
+    if (!force && hv.cache[y]) return hv.cache[y];
+    if (!isOnline()) { T('Para consultar años cerrados se necesita internet.', 'warning'); return null; }
+    if (hv.loading === y) return null;
+    hv.loading = y;
+    var recs = [], sinAcceso = [];
+    for (var i = 0; i < ALMS.length; i++) {
+      var a = ALMS[i][0];
+      try {
+        var r = await fbWithTimeout(firebaseDB.ref(archBase(a) + '/' + y).once('value'), 60000);
+        if (r && r.__timeout) throw new Error('tiempo de espera');
+        var v = r.val() || {};
+        list(v.ventas).forEach(function (x) { recs.push(Object.assign({}, x, { _alm: a, _col: 'ventas', _anio: y })); });
+        list(v.valesManuales).forEach(function (x) { recs.push(Object.assign({}, x, { _alm: a, _col: 'valesManuales', _anio: y })); });
+      } catch (e) { sinAcceso.push(almName(a)); }
+    }
+    hv.cache[y] = { recs: recs, sinAcceso: sinAcceso };
+    hv.loading = null;
+    return hv.cache[y];
+  }
+  function folioN(f) { var m = String(f || '').match(/(\d+)\s*$/); return m ? Number(m[1]) : -1; }
+  function limpio(x) { var o = {}; Object.keys(x).forEach(function (k) { if (k.charAt(0) !== '_') o[k] = x[k]; }); return o; }
+
+  window.compraHvArchivoRender = async function () {
+    var box = document.getElementById('hv-list'); if (!box) return;
+    var y = Number(document.getElementById('hv-anio').value);
+    var data = hv.cache[y];
+    if (!data) {
+      box.innerHTML = '<div class="stat-card" style="display:flex;gap:10px;align-items:center"><i class="fas fa-spinner fa-spin"></i> Cargando el archivo de ' + y + ' de los almacenes…</div>';
+      data = await hvLoad(y);
+      if (!data) { box.innerHTML = '<div class="stat-card">No se pudo cargar el archivo de ' + y + '. Revisa la conexión e intenta de nuevo.</div>'; return; }
+      if (Number(document.getElementById('hv-anio').value) !== y) return;
+    }
+    var q = typeof normalizeSearchText === 'function' ? normalizeSearchText(document.getElementById('hv-search').value) : '';
+    var sort = (document.getElementById('hv-sort') || {}).value || '';
+    var canV = hp(['purchases.view', 'purchases.edit', 'purchases.delete']), canVa = hp(['vouchers.view', 'vouchers.edit', 'vouchers.delete']);
+    var rows = data.recs.filter(function (v) {
+      var isVale = v._col === 'valesManuales';
+      if (isVale ? !canVa : !canV) return false;
+      if (sort === 'solo-venta' && isVale) return false;
+      if (sort === 'solo-vale' && !isVale) return false;
+      if (!q) return true;
+      return normalizeSearchText([v.folio, v.cliente, v.trabajador, v.departamento, v.compra, v.tipo, almName(v._alm), (v.items || []).map(function (i) { return (i.clave || '') + ' ' + (i.descripcion || ''); }).join(' ')].join(' ')).indexOf(q) >= 0;
+    });
+    rows.sort(function (a, b) {
+      if (sort === 'total-desc') return (Number(b.total) || 0) - (Number(a.total) || 0);
+      if (sort === 'total-asc') return (Number(a.total) || 0) - (Number(b.total) || 0);
+      var ta = dateMs(a._col, a), tb = dateMs(b._col, b);
+      if (sort === 'antiguo') return ta - tb;
+      if (sort === 'reciente') return tb - ta;
+      var ma = String(a.fecha || '').slice(0, 7), mb = String(b.fecha || '').slice(0, 7);
+      if (ma !== mb) return mb < ma ? -1 : 1;
+      return folioN(b.folio) - folioN(a.folio) || tb - ta;
+    });
+    var shown = rows.slice(0, 200), adm = isAdmin(), activo = alm();
+    var aviso = '<div class="stat-card" style="margin-bottom:12px;border-left:5px solid #64748b;background:linear-gradient(90deg,rgba(100,116,139,.08),transparent 45%)"><b><i class="fas fa-box-archive"></i> Año ' + y + ' cerrado</b> · ' + rows.length + ' registro(s) de ' + ALMS.map(function (a) { return a[1]; }).join(' y ') + '. Solo consulta' + (adm ? '; como administrador puedes corregir un registro con «Modificar».' : '.') +
+      (data.sinAcceso.length ? '<br><small style="color:#b45309">No tienes acceso al archivo de: ' + esc(data.sinAcceso.join(', ')) + '.</small>' : '') + '</div>';
+    box.innerHTML = aviso + (shown.map(function (v) {
+      var isVale = v._col === 'valesManuales';
+      var nombre = isVale ? (v.departamento || v.trabajador || 'Sin departamento') : (v.cliente || 'Sin solicitante');
+      var otro = v._alm !== activo;
+      var corr = Array.isArray(v.archivoCorrecciones) && v.archivoCorrecciones.length;
+      return '<div class="stat-card hv-arch-card" style="margin-bottom:15px;display:flex;justify-content:space-between;align-items:center;gap:12px">' +
+        '<div style="min-width:0"><strong>' + esc(v.folio) + '</strong> - ' + esc(nombre) +
+        ' <span style="display:inline-block;border-radius:999px;padding:3px 9px;font-size:11px;font-weight:800;background:' + (v._alm === 'ALM1' ? '#e0e7ff;color:#3730a3' : '#e0f2fe;color:#075985') + '">' + esc(almName(v._alm).toUpperCase()) + '</span>' +
+        ' <span style="display:inline-block;border-radius:999px;padding:3px 9px;font-size:11px;font-weight:800;background:#f1f5f9;color:#475569">AÑO CERRADO ' + y + '</span>' +
+        (corr ? ' <span style="display:inline-block;border-radius:999px;padding:3px 9px;font-size:11px;font-weight:800;background:#fef3c7;color:#92400e" title="Corregido después del cierre">CORREGIDO</span>' : '') +
+        '<br><small style="color:#64748b">' + esc(v.fecha || '') + ' | ' + ((v.items || []).length) + ' material(es) | ' + (isVale ? 'Vale manual' + (v.tipo ? ' | ' + esc(v.tipo) : '') : 'Venta') + '</small></div>' +
+        '<div style="text-align:right;flex:none"><div style="font-weight:800;color:#059669;margin-bottom:8px">' + money2(v.total) + '</div><div style="display:flex;gap:8px;justify-content:flex-end">' +
+        '<button type="button" class="btn btn-outline btn-sm" data-hva="ver" data-k="' + esc(v._alm + '|' + v._col + '|' + v.id) + '"><i class="fas fa-eye"></i> Ver</button>' +
+        (adm ? '<button type="button" class="btn btn-primary btn-sm" data-hva="corr" data-k="' + esc(v._alm + '|' + v._col + '|' + v.id) + '" title="' + (otro ? 'Pertenece a ' + esc(almName(v._alm)) + ': se corrige desde ese almacén' : 'Corregir este registro del año cerrado') + '"><i class="fas fa-edit"></i> Modificar</button>' : '') +
+        '</div></div></div>';
+    }).join('') || '<div class="stat-card">No hay registros en ' + y + (q ? ' con esa búsqueda' : '') + '.</div>') +
+      (rows.length > shown.length ? '<p style="color:#64748b;font-size:.85rem">Se muestran 200 de ' + rows.length + '. Usa la búsqueda para encontrar los demás.</p>' : '');
+    box.onclick = function (e) {
+      var b = e.target.closest('[data-hva]'); if (!b) return;
+      var parts = b.dataset.k.split('|'), rec = data.recs.find(function (x) { return x._alm === parts[0] && x._col === parts[1] && String(x.id) === parts.slice(2).join('|'); });
+      if (!rec) return;
+      if (b.dataset.hva === 'ver') { if (rec._col === 'ventas') viewVenta(rec.id, limpio(rec)); else viewValeManual(rec.id, limpio(rec)); }
+      else corregir(rec);
+    };
+  };
+
+  /* ---------- Corrección de un registro de un año cerrado ---------- */
+  function corregir(rec) {
+    if (!isAdmin()) { T('Solo el administrador puede corregir un año cerrado.', 'error'); return; }
+    if (!isOnline()) { T('Para corregir un año cerrado se necesita internet.', 'error'); return; }
+    if (rec._alm !== alm()) {
+      if (confirm('Este registro es de ' + almName(rec._alm) + '. Para corregirlo hay que cambiarse a ese almacén (así se ajusta su inventario).\n\n¿Cambiar a ' + almName(rec._alm) + '?') && typeof window.switchAlmacen === 'function') window.switchAlmacen(rec._alm);
+      return;
+    }
+    var isVale = rec._col === 'valesManuales', y = rec._anio;
+    var old = JSON.parse(JSON.stringify(limpio(rec)));
+    var items = (old.items || []).map(function (i) { return Object.assign({}, i); });
+    var m = document.createElement('div');
+    m.className = 'modal-overlay open'; m.id = 'arc-corr-m';
+    m.innerHTML = '<div class="modal" style="max-width:980px;width:96vw"><div class="modal-header"><h3><i class="fas fa-edit"></i> Corregir ' + (isVale ? 'vale manual' : 'venta') + ' ' + esc(old.folio) + ' · año cerrado ' + y + '</h3><button class="close-modal" data-x aria-label="Cerrar">&times;</button></div>' +
+      '<div style="padding:4px 2px 0">' +
+      '<div style="background:#fef3c7;color:#92400e;border-radius:10px;padding:10px 12px;font-size:.86rem;margin-bottom:12px"><i class="fas fa-triangle-exclamation"></i> El año ' + y + ' ya está cerrado. Si cambias cantidades, la diferencia se aplica <b>hoy</b> en el inventario con un movimiento de Kardex «Corrección de año cerrado». El folio no se puede cambiar.</div>' +
+      '<div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px">' +
+      '<div class="form-group"><label>Folio</label><input value="' + esc(old.folio) + '" disabled></div>' +
+      '<div class="form-group"><label>Fecha (dentro de ' + y + ')</label><input type="date" id="acm-fecha" min="' + y + '-01-01" max="' + y + '-12-31" value="' + esc(String(old.fecha || '').slice(0, 10)) + '"></div>' +
+      (isVale
+        ? '<div class="form-group"><label>Trabajador</label><input id="acm-trab" value="' + esc(old.trabajador || '') + '"></div><div class="form-group"><label>Departamento</label><input id="acm-dep" value="' + esc(old.departamento || '') + '"></div><div class="form-group"><label>Cargo</label><input id="acm-cargo" value="' + esc(old.cargo || '') + '"></div>'
+        : '<div class="form-group"><label>Solicitante / servicio</label><input id="acm-cli" value="' + esc(old.cliente || '') + '"></div><div class="form-group"><label>Nota / recibe</label><input id="acm-compra" value="' + esc(old.compra || '') + '"></div>') +
+      '</div>' +
+      '<div class="table-wrap" style="margin-top:12px"><table class="data-table"><thead><tr><th>Clave</th><th>Descripción</th><th style="text-align:right">Cantidad original</th><th style="text-align:right">Cantidad correcta</th><th style="text-align:right">Precio</th><th>Quitar</th></tr></thead><tbody>' +
+      items.map(function (i, k) { return '<tr><td>' + esc(i.clave) + '</td><td>' + esc(i.descripcion || i.desc) + '</td><td style="text-align:right">' + esc(i.cantidad) + '</td><td style="text-align:right"><input type="number" min="0" step="any" data-q="' + k + '" value="' + esc(i.cantidad) + '" style="width:110px;text-align:right" aria-label="Cantidad correcta de ' + esc(i.clave) + '"></td><td style="text-align:right"><input type="number" min="0" step="any" data-p="' + k + '" value="' + esc(i.precio) + '" style="width:110px;text-align:right" aria-label="Precio de ' + esc(i.clave) + '"></td><td style="text-align:center"><input type="checkbox" data-del="' + k + '" aria-label="Quitar ' + esc(i.clave) + '"></td></tr>'; }).join('') +
+      '</tbody></table></div>' +
+      '<div class="form-group" style="margin-top:12px"><label>Motivo de la corrección (obligatorio)</label><input id="acm-mot" maxlength="300" placeholder="Ej. se capturaron 10 en lugar de 1"></div>' +
+      '<div id="acm-res" style="font-size:.86rem;color:#475569;margin:6px 0"></div>' +
+      '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px"><button class="btn btn-outline" data-x>Cancelar</button><button class="btn btn-primary" id="acm-save"><i class="fas fa-save"></i> Guardar corrección</button></div></div></div>';
+    document.body.appendChild(m);
+    var close = function () { m.remove(); };
+    m.querySelectorAll('[data-x]').forEach(function (b) { b.onclick = close; });
+    var plan = function () {
+      var out = items.map(function (i, k) {
+        var del = m.querySelector('[data-del="' + k + '"]').checked;
+        var q = del ? 0 : Number(m.querySelector('[data-q="' + k + '"]').value);
+        var p = Number(m.querySelector('[data-p="' + k + '"]').value);
+        return { i: i, del: del, q: q, p: p, d: (del ? 0 : q) - (Number(i.cantidad) || 0) };
+      });
+      var res = out.filter(function (o) { return Math.abs(o.d) > 1e-9; }).map(function (o) { return esc(o.i.clave || o.i.descripcion) + ': ' + (o.d > 0 ? 'salen ' + o.d + ' más' : 'regresan ' + (-o.d)); });
+      m.querySelector('#acm-res').innerHTML = res.length ? '<b>Se ajustará hoy el inventario' + (isVale ? ' vale / donación' : '') + ':</b> ' + res.join(' · ') : 'Sin cambios de cantidad (no se mueve el inventario).';
+      return out;
+    };
+    m.addEventListener('input', plan); m.addEventListener('change', plan); plan();
+    m.querySelector('#acm-save').onclick = async function () {
+      var btn = this; if (btn.disabled) return;
+      var mot = m.querySelector('#acm-mot').value.trim();
+      if (!mot) { T('Escribe el motivo de la corrección.', 'error'); m.querySelector('#acm-mot').focus(); return; }
+      var fecha = m.querySelector('#acm-fecha').value;
+      if (!fecha || fecha.slice(0, 4) !== String(y)) { T('La fecha debe quedar dentro de ' + y + '.', 'error'); return; }
+      var out = plan();
+      if (out.some(function (o) { return !o.del && (!Number.isFinite(o.q) || o.q < 0 || !Number.isFinite(o.p) || o.p < 0); })) { T('Revisa las cantidades y precios (no pueden ser negativos).', 'error'); return; }
+      if (out.every(function (o) { return o.del || o.q === 0; })) { T('El registro debe conservar al menos un material con cantidad. Para quitarlo completo, consulta con el administrador del sistema.', 'error'); return; }
+      // Validar existencias antes de tocar nada
+      var ajustes = [];
+      for (var k = 0; k < out.length; k++) {
+        var o = out[k]; if (Math.abs(o.d) < 1e-9) continue;
+        if (isVale) {
+          if (!(old.inventarioAfectado && o.i.inventarioId !== undefined && o.i.afectaInventario !== false)) continue;
+          var inv = (valesInventario || []).find(function (x) { return String(x.id) === String(o.i.inventarioId); });
+          if (!inv) { T('El material ' + (o.i.clave || '') + ' ya no existe en el Inventario Vale / Donación.', 'error'); return; }
+          if (o.d > 0 && (Number(inv.existencia) || 0) < o.d) { T('No hay existencia suficiente de ' + (o.i.clave || '') + ' en el Inventario Vale / Donación (hay ' + (Number(inv.existencia) || 0) + ').', 'error'); return; }
+          ajustes.push({ inv: inv, o: o });
+        } else {
+          var p = products.find(function (x) { return String(x.id) === String(o.i.productId); });
+          if (!p) { T('El material ' + (o.i.clave || '') + ' ya no existe en el inventario.', 'error'); return; }
+          if (o.d > 0 && (Number(p.cantidad) || 0) < o.d) { T('No hay existencia suficiente de ' + (p.clave || '') + ' (hay ' + (Number(p.cantidad) || 0) + ').', 'error'); return; }
+          ajustes.push({ p: p, o: o });
+        }
+      }
+      btn.disabled = true;
+      try {
+        var now = Date.now(), quien = (currentUser && (currentUser.name || currentUser.username)) || '';
+        var nuevo = Object.assign({}, old);
+        nuevo.fecha = fecha;
+        if (isVale) { nuevo.trabajador = m.querySelector('#acm-trab').value.trim(); nuevo.departamento = m.querySelector('#acm-dep').value.trim(); nuevo.cargo = m.querySelector('#acm-cargo').value.trim(); }
+        else { nuevo.cliente = m.querySelector('#acm-cli').value.trim() || 'Sin especificar'; nuevo.compra = m.querySelector('#acm-compra').value.trim(); }
+        nuevo.items = out.filter(function (o) { return !o.del && o.q > 0; }).map(function (o) { return Object.assign({}, o.i, { cantidad: o.q, precio: o.p }); });
+        nuevo.total = nuevo.items.reduce(function (s2, i) { return s2 + (Number(i.cantidad) || 0) * (Number(i.precio) || 0); }, 0);
+        nuevo.updatedAt = now;
+        var resumen = out.filter(function (o) { return Math.abs(o.d) > 1e-9 || o.p !== Number(o.i.precio); }).map(function (o) { return (o.i.clave || '') + ' ' + (o.del ? 'quitado' : (o.i.cantidad + '→' + o.q + (o.p !== Number(o.i.precio) ? ' · $' + o.i.precio + '→$' + o.p : ''))); }).join('; ');
+        nuevo.archivoCorrecciones = (Array.isArray(old.archivoCorrecciones) ? old.archivoCorrecciones : []).concat([{ at: now, por: quien, motivo: mot, cambios: resumen || 'datos generales' }]);
+        // 1) El archivo primero: si falla, no se toca el inventario
+        var w = await fbWithTimeout(firebaseDB.ref(archBase(rec._alm) + '/' + y + '/' + rec._col + '/' + fbItemKey(old.id)).set(cleanFirebaseValue(nuevo)), 20000);
+        if (w && w.__timeout) throw new Error('Firebase no respondió a tiempo');
+        // 2) La diferencia se aplica hoy
+        var nota = 'Corrección de ' + (isVale ? 'vale ' : 'venta ') + old.folio + ' del año cerrado ' + y + ': ' + mot;
+        ajustes.forEach(function (a) {
+          if (a.p) {
+            var before = Number(a.p.cantidad) || 0;
+            a.p.cantidad = Math.max(0, before - a.o.d); a.p.updatedAt = now;
+            addMov(a.o.d > 0 ? 'SALIDA' : 'ENTRADA', a.p.id, Math.abs(a.o.d), nota, old.folio, nuevo.cliente || '', { stockBefore: before, kardexSource: 'CORRECCION_ARCHIVO', ref: old.id, unitCost: Number(a.o.i.precio) || Number(a.p.precio) || 0 });
+          } else {
+            a.inv.existencia = (Number(a.inv.existencia) || 0) - a.o.d; a.inv.updatedAt = now;
+          }
+        });
+        if (ajustes.length) { await saveLocalData(); try { broadcastFullSync(false, true).catch(function () {}); } catch (e) {} }
+        var i2 = hv.cache[y] && hv.cache[y].recs.findIndex(function (x) { return x._alm === rec._alm && x._col === rec._col && String(x.id) === String(old.id); });
+        if (i2 >= 0) hv.cache[y].recs[i2] = Object.assign({}, nuevo, { _alm: rec._alm, _col: rec._col, _anio: y });
+        if (st.anio === y && st.data && st.data[rec._col]) { var i3 = st.data[rec._col].findIndex(function (x) { return String(x.id) === String(old.id); }); if (i3 >= 0) st.data[rec._col][i3] = nuevo; }
+        close();
+        T((isVale ? 'Vale ' : 'Venta ') + old.folio + ' de ' + y + ' corregido' + (ajustes.length ? '; el inventario se ajustó hoy con su movimiento de Kardex.' : '.'), 'success');
+        try { if (window.compraHvArchivoActivo()) window.compraHvArchivoRender(); } catch (e) {}
+        try { if (document.getElementById('section-archivo') && document.getElementById('section-archivo').style.display !== 'none') render(); } catch (e) {}
+      } catch (e) {
+        btn.disabled = false;
+        T('No se pudo guardar la corrección: ' + (e && e.message || e), 'error');
+      }
+    };
+  }
+  window.compraCorregirArchivo = corregir;
+
+  /* El selector de año aparece al abrir el Historial */
+  var origShow2 = window.showSection;
+  window.showSection = function (n) {
+    var r = origShow2.apply(this, arguments);
+    if (n === 'historial-ventas') { hvPaintSelect(); if (!hv.years) hvLoadYears().then(function () { if (window.compraHvArchivoActivo()) window.compraHvArchivoRender(); }); }
+    return r;
+  };
+  /* Al cerrar un año se vuelve a leer la lista de años */
+  var origCerrar = cerrarAnio;
+  window.compraCerrarAnio = async function (a) { await origCerrar(a); hv.years = null; hv.cache = {}; hvLoadYears(); };
 
   mkUI();
   var oRole = window.applyUserRole;

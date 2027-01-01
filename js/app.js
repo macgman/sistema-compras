@@ -5601,6 +5601,8 @@ function normalizeValeForF361(v) {
 }
 
 function renderHistorialVentas() {
+  // Años cerrados: la lista se arma con el archivo de cada almacén (archivo.js).
+  if (typeof window.compraHvArchivoActivo === 'function' && window.compraHvArchivoActivo()) { window.compraHvArchivoRender(); return; }
   const q = normalizeSearchText(document.getElementById('hv-search').value);
   const sortMode = document.getElementById('hv-sort')?.value || 'folio-mes-actual';
   // El historial abre en el mes calendario actual y ordena los folios
@@ -5612,8 +5614,12 @@ function renderHistorialVentas() {
 
   if (typeof window.almEnsureFolioHistory === 'function') window.almEnsureFolioHistory();
   const crossStoreLoading = typeof window.almCrossStoreHistoryLoading === 'function' && window.almCrossStoreHistoryLoading();
-  const crossStoreUses = typeof window.almGetCrossStoreFolioRecords === 'function'
-    ? window.almGetCrossStoreFolioRecords() : [];
+  // Las referencias de folios del otro almacén de un año ya cerrado no se muestran:
+  // ese año se consulta en «Años cerrados» (igual que las compras propias).
+  const corteHvMs = Number((window.compraCorte && window.compraCorte().hasta) || 0);
+  const refMs = x => { const d = String(x.recordDate || ''); const t = d ? new Date(d + (d.length === 10 ? 'T00:00:00' : '')).getTime() : NaN; return Number.isFinite(t) ? t : (Number(x.usedAt) || 0); };
+  const crossStoreUses = (typeof window.almGetCrossStoreFolioRecords === 'function'
+    ? window.almGetCrossStoreFolioRecords() : []).filter(x => !corteHvMs || refMs(x) >= corteHvMs);
   const crossStoreRecords = crossStoreUses.map(x => ({
     ...x,
     id: `cross-${x.historyKey || ''}-${x.eventId || x.usedAt || ''}`,
@@ -6642,7 +6648,7 @@ function buildF361LegacyExcel(v) {
   <h2>COMPRA Pro</h2>
   <h3>Mario Alberto Chable García</h3>
   <p>Lic. en Informática · Desarrollador de software</p>
-  <span class="dev-version">VERSIÓN 3.6.0 · 2026</span>
+  <span class="dev-version">VERSIÓN 3.6.1 · 2026</span>
   <div class="dev-feature-grid">
     <span>📦 Inventario</span>
     <span>🧾 Compras</span>
