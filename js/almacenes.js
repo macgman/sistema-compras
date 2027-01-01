@@ -102,9 +102,13 @@
 
   /* ---- Folio consecutivo COMPARTIDO ---- */
   function sharedBase() { var r = mainRoomName(); return r ? 'compraPro/shared/' + r + '/folio' : ''; }
+  /* Folio mensual: el contador y el estado del folio viven por mes
+     (…/folio/meses/2027-01/…). El historial de folios (usage/used) sigue siendo uno solo. */
+  function folioMes() { try { if (typeof window.ensureFolioMonth === 'function') window.ensureFolioMonth(); } catch (e) {} return typeof window.getFolioMonth === 'function' ? window.getFolioMonth() : ''; }
+  function folioBase() { var b = sharedBase(), m = folioMes(); return b && m ? b + '/meses/' + m : b; }
   window.almFolioSequencePath = function () {
-    var b = sharedBase();
-    return b ? b + '/sequence' : (getFirebaseRoomPath() + '/data/folioSequence');
+    var b = folioBase();
+    return b ? b + '/sequence' : (getFirebaseRoomPath() + '/data/folioSequence/' + (folioMes() || 'sin-mes'));
   };
 
   var lastDeniedToast = 0;
@@ -145,7 +149,7 @@
   function pushSharedFolio(force) {
     // Sin permiso de folio, Firebase rechazaría la escritura: no se intenta.
     if (typeof window.canWriteFolioCloud === 'function' && !window.canWriteFolioCloud()) return;
-    var b = sharedBase();
+    var b = folioBase();
     if (!b || !firebaseReady || !firebaseDB || readPendingManualFolio()) return;
     var st = {
       value: currentFolio,
@@ -155,7 +159,8 @@
       manual: false,
       clientId: firebaseClientId,
       writtenAt: Date.now(),
-      almacen: active
+      almacen: active,
+      month: folioMes()
     };
     try {
       firebaseDB.ref(b + '/state').transaction(function (cur) {
@@ -177,7 +182,7 @@
   }
 
   async function publishManualSharedFolio() {
-    var b = sharedBase();
+    var b = folioBase();
     if (!b || !initFirebase() || !firebaseDB) return false;
     if (!firebaseRoomRef && typeof window.firebaseConnectRoom === 'function') {
       var connected = await window.firebaseConnectRoom();
@@ -200,7 +205,8 @@
         manual: true,
         clientId: firebaseClientId,
         writtenAt: Date.now(),
-        almacen: active
+        almacen: active,
+        month: folioMes()
       };
     }, undefined, false), 8000);
     if (!result || result.__timeout || !result.committed) throw new Error('Firebase no confirmó el cambio manual del folio');
@@ -227,7 +233,7 @@
   async function flushPendingManualFolio() {
     var pending = readPendingManualFolio();
     if (!pending || !firebaseDB || !initFirebase()) return false;
-    var b = sharedBase();
+    var b = folioBase();
     if (!b) return false;
 
     try {
@@ -290,7 +296,7 @@
     sharedFolioRevision = 0;
   }
   function attachSharedFolio() {
-    var b = sharedBase();
+    var b = folioBase();
     if (!b || !firebaseReady || !firebaseDB) return;
     if (sfRef && sfPath === b && sfSeqRef && sfSeqPath === b + '/sequence') return;
     detachSharedFolio();
@@ -385,6 +391,11 @@
 
   window.almGetSharedFolioRevision = function () { return sharedFolioRevision; };
   window.almHasSharedFolioAuthority = function () { return !!sharedBase(); };
+  /* Cambio de mes con la app abierta: se escucha el contador del mes nuevo. */
+  window.almOnFolioMonthChange = function () {
+    if (!sharedBase() || !firebaseReady || !firebaseDB) return;
+    setTimeout(function () { try { attachSharedFolio(); attachFolioUsage(); } catch (e) { console.warn('[FOLIO] mes nuevo:', e && e.message); } }, 0);
+  };
 
   function usageKey(user) {
     var raw = user && (user.id !== undefined && user.id !== null ? user.id : user.username);
@@ -1059,9 +1070,9 @@ function refreshCrossStoreHistoryView() {
       var room = mainRoomName(); if (!room) return null;
       var tests = [
         { key: 'almacen', label: 'datos del almacén (' + dataPathFor(active) + ')', p: dataPathFor(active) + '/folioState' },
-        { key: 'state', label: 'estado del folio compartido', p: sharedBase() + '/state' },
-        { key: 'sequence', label: 'contador compartido de folios', p: sharedBase() + '/sequence' },
-        { key: 'sequenceRevision', label: 'revisión de cambios manuales del contador', p: sharedBase() + '/sequenceRevision' },
+        { key: 'state', label: 'estado del folio compartido', p: folioBase() + '/state' },
+        { key: 'sequence', label: 'contador compartido de folios', p: folioBase() + '/sequence' },
+        { key: 'sequenceRevision', label: 'revisión de cambios manuales del contador', p: folioBase() + '/sequenceRevision' },
         { key: 'usage', label: 'historial de folios por usuario', p: sharedBase() + '/usage' },
         { key: 'used', label: 'historial compartido de folios entre almacenes', p: sharedBase() + '/used' },
         { key: 'usedDeleted', label: 'marcas de eliminación del historial cruzado', p: sharedBase() + '/usedDeleted' },
@@ -1127,7 +1138,7 @@ function refreshCrossStoreHistoryView() {
         if (initFirebase() && sharedBase()) {
           if (!firebaseRoomRef && typeof window.firebaseConnectRoom === 'function') await window.firebaseConnectRoom();
           if (firebaseDB) {
-            var beforeSnap = await fbWithTimeout(firebaseDB.ref(sharedBase() + '/state').once('value'), 4000);
+            var beforeSnap = await fbWithTimeout(firebaseDB.ref(folioBase() + '/state').once('value'), 4000);
             if (beforeSnap && !beforeSnap.__timeout) {
               baseRevision = Number((beforeSnap.val() || {}).revision) || baseRevision;
               sharedFolioRevision = Math.max(sharedFolioRevision, baseRevision);

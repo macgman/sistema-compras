@@ -228,6 +228,16 @@
             },
             "sequenceRevision": {
               ".validate": "newData.isNumber() && (!data.exists() || newData.val() >= data.val()) && root.child('compraPro/shared').child($room).child('folio/state/revision').exists() && newData.val() <= root.child('compraPro/shared').child($room).child('folio/state/revision').val()"
+            },
+            "meses": {
+              "$mes": {
+                "sequence": {
+                  ".validate": "newData.isNumber() && (!data.exists() || newData.val() >= data.val() || (root.child('compraPro/shared').child($room).child('folio/meses/' + $mes + '/state/manual').val() === true && (!root.child('compraPro/shared').child($room).child('folio/meses/' + $mes + '/sequenceRevision').exists() || root.child('compraPro/shared').child($room).child('folio/meses/' + $mes + '/state/revision').val() > root.child('compraPro/shared').child($room).child('folio/meses/' + $mes + '/sequenceRevision').val())))"
+                },
+                "sequenceRevision": {
+                  ".validate": "newData.isNumber() && (!data.exists() || newData.val() >= data.val()) && root.child('compraPro/shared').child($room).child('folio/meses/' + $mes + '/state/revision').exists() && newData.val() <= root.child('compraPro/shared').child($room).child('folio/meses/' + $mes + '/state/revision').val()"
+                }
+              }
             }
           }
         }

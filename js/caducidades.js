@@ -96,8 +96,11 @@
       }
       if (t === 'ENTRADA') {
         if (m.lote) { var L = lot(m.lote, m.cad); L.q += q; L.ini += q; L.ent.push({ folio: f, fecha: m.fecha_factura || movDayOf(m), note: m.note || '', ts: Number(m.kardexTimestamp || m.timestamp) || 0 }); alloc.set(String(m.id), [{ k: L.k, q: q }]); return; }
-        if (REVERSA[m.kardexSource] && f && stacks.get(f) && stacks.get(f).length) {
-          var st = stacks.get(f), rem = q, back = [];
+        /* Desde que los folios se reinician cada mes, un mismo folio puede existir en varios meses:
+           la devolución se busca primero por la venta (ref) y solo en movimientos antiguos por folio. */
+        var rk = m.ref && stacks.get('r:' + m.ref) && stacks.get('r:' + m.ref).length ? 'r:' + m.ref : f;
+        if (REVERSA[m.kardexSource] && rk && stacks.get(rk) && stacks.get(rk).length) {
+          var st = stacks.get(rk), rem = q, back = [];
           while (rem > 1e-9 && st.length) { var e = st[st.length - 1], g = Math.min(rem, e.q); if (e.k && lots.get(e.k)) lots.get(e.k).q += g; else sin += g; back.push({ k: e.k, q: g }); e.q -= g; rem -= g; if (e.q <= 1e-9) st.pop(); }
           if (rem > 1e-9) { sin += rem; back.push({ k: '', q: rem }); }
           alloc.set(String(m.id), back); return;
@@ -107,7 +110,8 @@
       if (t === 'SALIDA') {
         var out = take(q, movDayOf(m), m.lotesSel);
         alloc.set(String(m.id), out);
-        if (f) { if (!stacks.has(f)) stacks.set(f, []); out.forEach(function (o) { stacks.get(f).push({ k: o.k, q: o.q }); }); }
+        var sk = m.ref ? 'r:' + m.ref : f;
+        if (sk) { if (!stacks.has(sk)) stacks.set(sk, []); out.forEach(function (o) { stacks.get(sk).push({ k: o.k, q: o.q }); }); }
       }
     });
     return { lots: lots, sin: sin, alloc: alloc, take: take };

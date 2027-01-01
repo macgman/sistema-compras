@@ -254,7 +254,10 @@ let heartbeatTimer = null;
 // =============================================================
 // ESTADO PRINCIPAL Y USUARIOS
 // =============================================================
-let products = [], ventas = [], movimientos = [], valesManuales = [], valesInventario = [], currentFolio = 'F-001', currentUser = null;
+let products = [], ventas = [], movimientos = [], valesManuales = [], valesInventario = [], currentFolio = 'F-01', currentUser = null;
+// Mes (AAAA-MM) al que pertenece el folio visible. Cada día 1 el consecutivo
+// vuelve a F-01; ventas y vales comparten el mismo consecutivo del mes.
+let currentFolioMonth = '';
 let folioManualOverrideActive = false;
 
 // Usuarios base: el inicio de sesión no depende de IndexedDB ni de la red.
@@ -1089,7 +1092,8 @@ function buildFirebasePayload() {
     folioState: {
       value: currentFolio,
       updatedAt: Number(currentFolioUpdatedAt) || Date.now(),
-      sequence: Math.max(0, folioNumber - 1)
+      sequence: Math.max(0, folioNumber - 1),
+      month: currentFolioMonth || folioMonthKey()
     },
     meta: {
       clientId: firebaseClientId,
@@ -1607,7 +1611,9 @@ function mergeFirebaseState(remote) {
   // a imponer un folio anterior después de recibir un cambio manual global.
   const sharedFolioAuthority = typeof window.almHasSharedFolioAuthority === 'function' &&
     window.almHasSharedFolioAuthority();
-  if (!sharedFolioAuthority) {
+  try { ensureFolioMonth(); } catch (e) {}
+  const remoteFolioSameMonth = !!(remote && remote.folioState && remote.folioState.month && remote.folioState.month === currentFolioMonth);
+  if (!sharedFolioAuthority && remoteFolioSameMonth) {
   // El folioState es la autoridad para el consecutivo. Si el archivo remoto
   // todavía no tiene folioState, usamos los campos heredados por compatibilidad.
   const remoteFolioValue = remote?.folioState?.value || d.currentFolio || '';
@@ -1875,7 +1881,7 @@ async function firebaseConnectRoomInner() {
       const fsTime = Number(fs?.updatedAt) || 0;
       const sharedFolioAuthority = typeof window.almHasSharedFolioAuthority === 'function' &&
         window.almHasSharedFolioAuthority();
-      if (!sharedFolioAuthority && fs?.value && fsTime > (Number(currentFolioUpdatedAt) || 0)) {
+      if (!sharedFolioAuthority && fs?.value && fs?.month && fs.month === (currentFolioMonth || folioMonthKey()) && fsTime > (Number(currentFolioUpdatedAt) || 0)) {
         currentFolio = String(fs.value);
         currentFolioUpdatedAt = fsTime;
         folioManualOverrideActive = false;
@@ -2830,7 +2836,8 @@ async function init() {
   // NO se recalcula al iniciar sesión a partir del folio histórico más alto.
   // Esto evita que un folio válido como F-040 vuelva a F-431 al cambiar de usuario.
   // El historial se utiliza únicamente para validar nuevos registros/duplicados.
-  currentFolio = fixTextForExcel(currentFolio || 'F-001').trim() || 'F-001';
+  currentFolio = fixTextForExcel(currentFolio || 'F-01').trim() || 'F-01';
+  try { currentFolioMonth = String(await idbGetMeta('folio_month', '') || localStorage.getItem(STORAGE_PREFIX + 'folio_month') || ''); } catch (e) { currentFolioMonth = ''; }
 
   sanitizeStoredData();
   // Saneamiento defensivo: si por alguna razón quedó guardado un registro
@@ -2843,6 +2850,9 @@ async function init() {
   movimientos = applyTombstones(movimientos, deletedMovimientos);
   users = applyTombstones(users, deletedUsers);
   try { const c = await idbGetMeta('corte', null); corteHasta = 0; corteInfo = null; if (c) setCorte(c, false); } catch (e) {}
+  // Folio mensual: si el folio guardado es de otro mes (o de una versión anterior), inicia en F-01.
+  _folioDatosCargados = true;
+  try { ensureFolioMonth(); } catch (e) { console.warn('[FOLIO] mes:', e); }
   syncMovimientoClientesFromVentas();
   // Lo cargado de este equipo es el punto de partida para detectar qué se
   // modifica después (ver "VERSIONES POR REGISTRO").
@@ -2977,6 +2987,8 @@ function addMov(type, pid, qty, note="", folio="", cliente="", opts={}) {
     updatedAt: now, ...(opts.servicio ? { servicio: fixTextForExcel(opts.servicio) } : {}),
     ...(opts.lote && normalizedType === 'ENTRADA' ? { lote: fixTextForExcel(String(opts.lote).trim().toUpperCase()), cad: String(opts.cad || '') } : {}),
     ...(Array.isArray(opts.lotesSel) && opts.lotesSel.length && normalizedType === 'SALIDA' ? { lotesSel: opts.lotesSel.map(z => ({ k: String(z.k || ''), q: Number(z.q) || 0 })) } : {}),
+    // ref = la venta a la que pertenece el movimiento (los folios se repiten cada mes).
+    ...(opts.ref !== undefined && opts.ref !== null && opts.ref !== '' ? { ref: String(opts.ref) } : {}),
     ...ledger
   });
   if (movimientos.length > 100000) movimientos.length = 100000;
@@ -4352,9 +4364,15 @@ function diagnosticarFoliosMes(folio, fecha) {
 // Un folio puede volver a utilizarse en meses diferentes (por ejemplo,
 // F-010 en enero y nuevamente F-010 en febrero), pero NO puede repetirse
 // dentro del mismo mes. La regla aplica por igual a Venta y Vale Manual.
+// Clave de comparación: letras del prefijo + número, así F-05, F-005 y "F- 5" son el mismo folio.
+function folioCompareKey(folio) {
+  const t = normalizeSearchText(folio);
+  const n = getFolioNumber(folio);
+  return n ? t.replace(/\d+\s*$/, '').replace(/[^A-Z]/gi, '').toUpperCase() + '#' + n : t.replace(/\s+/g, ' ');
+}
 function findDuplicateFolioInSameMonth(folio, fecha, recordType = '', recordId = null, alsoExclude = null) {
   const monthKey = getVentaYearMonth(fecha);
-  const folioKey = normalizeSearchText(folio).replace(/\s+/g, ' ');
+  const folioKey = folioCompareKey(folio);
   if (!monthKey || !folioKey) return null;
 
   const records = [
@@ -4372,7 +4390,7 @@ function findDuplicateFolioInSameMonth(folio, fecha, recordType = '', recordId =
     // Al convertir, el registro original (que se va a quitar) tampoco.
     if (alsoExclude && v._recordType === alsoExclude.type && String(v.id) === String(alsoExclude.id)) return false;
 
-    const existingFolioKey = normalizeSearchText(v.folio).replace(/\s+/g, ' ');
+    const existingFolioKey = folioCompareKey(v.folio);
     return !!existingFolioKey
       && existingFolioKey === folioKey
       && getVentaYearMonth(v.fecha) === monthKey;
@@ -4458,10 +4476,50 @@ function getFolioNumber(folio) {
 }
 
 function buildFolioFromNumber(number, referenceFolio = currentFolio) {
-  const ref = String(referenceFolio || currentFolio || 'F-001');
+  const ref = String(referenceFolio || currentFolio || 'F-01');
   const prefix = ref.replace(/\d+\s*$/, '') || 'F-';
-  return prefix + String(Math.max(1, Number(number) || 1)).padStart(3, '0');
+  return prefix + String(Math.max(1, Number(number) || 1)).padStart(2, '0');
 }
+
+// ===== Folio mensual =====
+function folioMonthKey(d) { d = d || new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); }
+function folioMonthOfTime(t) { const n = Number(t); return n > 0 ? folioMonthKey(new Date(n)) : ''; }
+// Primer número libre del mes (los folios ya usados en el mes no se repiten).
+function firstFreeFolioNumberInMonth(mes) {
+  const used = new Set();
+  [...(Array.isArray(ventas) ? ventas : []), ...(Array.isArray(valesManuales) ? valesManuales : [])].forEach(v => {
+    if (v && getVentaYearMonth(v.fecha) === mes) { const n = getFolioNumber(v.folio); if (n) used.add(n); }
+  });
+  let n = 1; while (used.has(n)) n++;
+  return n;
+}
+// Si cambió el mes (o es la primera vez con esta versión), el folio vuelve a F-01.
+document.addEventListener('input', (e) => { if (e.target && e.target.id === 'venta-folio-input') e.target.dataset.userTyped = '1'; }, true);
+let _folioDatosCargados = false; // hasta cargar los datos del equipo no se decide el mes del folio
+function ensureFolioMonth() {
+  if (!_folioDatosCargados) return false;
+  const mes = folioMonthKey();
+  if (currentFolioMonth === mes) return false;
+  currentFolioMonth = mes;
+  currentFolio = buildFolioFromNumber(firstFreeFolioNumberInMonth(mes), currentFolio || 'F-01');
+  currentFolioUpdatedAt = Date.now();
+  folioManualOverrideActive = false;
+  try { idbSetMeta('folio_manual_override', false); idbSetMeta('folio', currentFolio); idbSetMeta('folio_month', mes); } catch (e) {}
+  try { localStorage.setItem(STORAGE_PREFIX + 'folio_updated_at', String(currentFolioUpdatedAt)); localStorage.setItem(STORAGE_PREFIX + 'folio_month', mes); } catch (e) {}
+  try {
+    const fv = document.getElementById('folio-val'); if (fv) fv.textContent = currentFolio;
+    const vi = document.getElementById('venta-folio-input');
+    const editing = editingVentaId !== null && editingVentaId !== undefined;
+    if (vi && !editing && convertFromValeId === null && document.activeElement !== vi) vi.value = currentFolio;
+  } catch (e) {}
+  console.info('[FOLIO] Nuevo mes ' + mes + ': el consecutivo inicia en ' + currentFolio);
+  try { if (typeof window.almOnFolioMonthChange === 'function') window.almOnFolioMonthChange(); } catch (e) {}
+  return true;
+}
+window.ensureFolioMonth = ensureFolioMonth;
+window.getFolioMonth = function () { return currentFolioMonth || folioMonthKey(); };
+setInterval(() => { try { ensureFolioMonth(); } catch (e) {} }, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { try { ensureFolioMonth(); } catch (e) {} } });
 
 function getHighestActiveFolioNumber() {
   let max = Math.max(0, getFolioNumber(currentFolio) - 1);
@@ -4477,9 +4535,16 @@ function getHighestActiveFolioNumber() {
 }
 
 async function prepareFolioForNewVenta(capturedFolio) {
+  // Si la pantalla quedó abierta desde el mes anterior, primero se pasa al mes nuevo.
+  if (ensureFolioMonth() && normalizeSearchText(capturedFolio || '') !== normalizeSearchText(currentFolio)) capturedFolio = currentFolio;
   const normalizedCaptured = fixTextForExcel(capturedFolio || currentFolio);
   const normalizedCurrent = fixTextForExcel(currentFolio);
-  const isAutomatic = normalizeSearchText(normalizedCaptured) === normalizeSearchText(normalizedCurrent);
+  // Solo es "folio escrito a mano" si alguien lo tecleó en el campo. Si otra
+  // computadora reservó un folio mientras esta guardaba, el campo pudo quedar
+  // con el número anterior: eso sigue siendo automático (antes se repetía el folio).
+  const folioInput = document.getElementById('venta-folio-input');
+  const typedByUser = !!(folioInput && folioInput.dataset.userTyped === '1');
+  const isAutomatic = !typedByUser || normalizeSearchText(normalizedCaptured) === normalizeSearchText(normalizedCurrent);
 
   // Si el usuario estableció manualmente el folio (por ejemplo F-001),
   // ese valor es el que debe guardarse. No debe ser sustituido por la
@@ -4675,7 +4740,7 @@ async function _saveVentaCore() {
       p.updatedAt = now;
     }
     if (!isEditing) addMov('SALIDA', i.productId, i.cantidad, 'Entrega / Compra', v.folio, v.cliente,
-      typeof window.cadSelFor === 'function' && window.cadSelFor(i.productId) ? { lotesSel: window.cadSelFor(i.productId) } : {});
+      Object.assign({ ref: v.id }, typeof window.cadSelFor === 'function' && window.cadSelFor(i.productId) ? { lotesSel: window.cadSelFor(i.productId) } : {}));
   });
 
   if (isEditing) {
@@ -4689,7 +4754,7 @@ async function _saveVentaCore() {
       if (!prod) return;
       const movementType = delta > 0 ? 'ENTRADA' : 'SALIDA';
       const amount = Math.abs(delta);
-      addMov(movementType,pid,amount,`Corrección por modificación de compra ${v.folio}`,v.folio,v.cliente,{kardexSource:'CORRECCION_VENTA'});
+      addMov(movementType,pid,amount,`Corrección por modificación de compra ${v.folio}`,v.folio,v.cliente,{kardexSource:'CORRECCION_VENTA',ref:v.id});
     });
   }
 
@@ -6577,7 +6642,7 @@ function buildF361LegacyExcel(v) {
   <h2>COMPRA Pro</h2>
   <h3>Mario Alberto Chable García</h3>
   <p>Lic. en Informática · Desarrollador de software</p>
-  <span class="dev-version">VERSIÓN 3.5.0 · 2026</span>
+  <span class="dev-version">VERSIÓN 3.6.0 · 2026</span>
   <div class="dev-feature-grid">
     <span>📦 Inventario</span>
     <span>🧾 Compras</span>
@@ -7248,6 +7313,16 @@ function planValeInventoryRelease(v) {
     }
   } };
 }
+// Salida original de una venta: primero por la venta (ref); en movimientos antiguos
+// sin ref, por folio dentro del mismo mes de la venta (los folios se repiten cada mes).
+function findSalidaOriginalDeVenta(v, pid) {
+  const esSalida = m => m && m.kardexVersion === 1 && String(m.productId) === String(pid) && getMovementTypeLabel(m.type) === 'SALIDA';
+  const porRef = movimientos.find(m => esSalida(m) && m.ref && String(m.ref) === String(v.id));
+  if (porRef) return porRef;
+  const mes = getVentaYearMonth(v.fecha);
+  const delMes = movimientos.find(m => esSalida(m) && !m.ref && String(m.folio) === String(v.folio) && folioMonthOfTime(m.kardexTimestamp || m.timestamp) === mes);
+  return delMes || movimientos.find(m => esSalida(m) && !m.ref && String(m.folio) === String(v.folio)) || null;
+}
 // Quita una venta devolviendo su material al inventario (con su movimiento de Kardex).
 function removeVentaRestoringStock(v, motivo) {
   const now = Date.now();
@@ -7256,9 +7331,9 @@ function removeVentaRestoringStock(v, motivo) {
     if (!p) return;
     p.cantidad = (Number(p.cantidad) || 0) + (Number(i.cantidad) || 0);
     p.updatedAt = now;
-    const salidaOriginal = movimientos.find(m => m.kardexVersion === 1 && String(m.productId) === String(p.id) && String(m.folio) === String(v.folio) && getMovementTypeLabel(m.type) === 'SALIDA');
+    const salidaOriginal = findSalidaOriginalDeVenta(v, p.id);
     const costo = salidaOriginal && Number.isFinite(Number(salidaOriginal.unitCost)) ? Number(salidaOriginal.unitCost) : calculateKardexProductState(p.id).averageCost;
-    addMov('ENTRADA', p.id, i.cantidad, motivo, v.folio, v.cliente, { unitCost: costo, kardexSource: 'REVERSA_CANCELACION' });
+    addMov('ENTRADA', p.id, i.cantidad, motivo, v.folio, v.cliente, { unitCost: costo, kardexSource: 'REVERSA_CANCELACION', ref: v.id });
   });
   ventas = ventas.filter(x => String(x.id) !== String(v.id));
   markDeleted(deletedVentas, v.id);
@@ -7288,11 +7363,11 @@ async function deleteVenta(id) {
     if (p) {
       p.cantidad = (Number(p.cantidad) || 0) + (Number(i.cantidad) || 0);
       p.updatedAt = now;
-      const salidaOriginal = movimientos.find(m => m.kardexVersion === 1 && String(m.productId) === String(p.id) && String(m.folio) === String(v.folio) && getMovementTypeLabel(m.type) === 'SALIDA');
+      const salidaOriginal = findSalidaOriginalDeVenta(v, p.id);
       const costoReversion = salidaOriginal && Number.isFinite(Number(salidaOriginal.unitCost))
         ? Number(salidaOriginal.unitCost)
         : calculateKardexProductState(p.id).averageCost;
-      addMov('ENTRADA', p.id, i.cantidad, `Compra cancelada ${v.folio}`, v.folio, v.cliente, {unitCost:costoReversion,kardexSource:'REVERSA_CANCELACION'});
+      addMov('ENTRADA', p.id, i.cantidad, `Compra cancelada ${v.folio}`, v.folio, v.cliente, {unitCost:costoReversion,kardexSource:'REVERSA_CANCELACION',ref:v.id});
     }
   });
 
@@ -8281,6 +8356,7 @@ async function _saveValeManualCore() {
     if (convVenta) {
       folio = convVenta.folio;
     } else {
+      ensureFolioMonth();
       const reservedValeFolio = wasManualFolioOverride
         ? fixTextForExcel(currentFolio)
         : await reserveSharedFolioWithTimeout(currentFolio, 5000);
@@ -8519,6 +8595,7 @@ function clearVenta() {
   document.getElementById('venta-ac-list').style.display = 'none';
   ventaSearchResults = [];
   document.getElementById('venta-folio-input').value = currentFolio;
+  document.getElementById('venta-folio-input').dataset.userTyped = '';
   document.getElementById('venta-fecha').valueAsDate = new Date();
   const btnVenta = document.getElementById('venta-save-btn');
   if (btnVenta) btnVenta.innerHTML = '<i class="fas fa-shopping-cart"></i> Finalizar Compra';
@@ -8594,6 +8671,7 @@ async function saveFolio() {
         value: currentFolio,
         updatedAt: currentFolioUpdatedAt,
         sequence: sequence,
+        month: currentFolioMonth || folioMonthKey(),
         clientId: firebaseClientId,
         writtenAt: now
       }
@@ -9233,7 +9311,7 @@ function showToast(m, t='success') { const el = document.getElementById('toast')
 function exportBackup() {
   if (!requirePermission('backup.export')) return;
 
-  const data = { products, ventas, valesManuales, valesInventario, movimientos, currentFolio, users, deletedProducts, deletedVentas, deletedValesManuales, deletedValesInventario, deletedMovimientos, deletedUsers, system: 'COMPRA', timestamp: new Date().toISOString() };
+  const data = { products, ventas, valesManuales, valesInventario, movimientos, currentFolio, currentFolioMonth, users, deletedProducts, deletedVentas, deletedValesManuales, deletedValesInventario, deletedMovimientos, deletedUsers, system: 'COMPRA', timestamp: new Date().toISOString() };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = `backup_compra_${todayISO()}.json`; link.click();
 }
@@ -9254,7 +9332,8 @@ function importBackup(input) {
       valesInventario = Array.isArray(data.valesInventario) ? data.valesInventario : [];
       movimientos = Array.isArray(data.movimientos) ? data.movimientos : [];
       if (Array.isArray(data.users) && data.users.length) users = data.users;
-      currentFolio = data.currentFolio || 'F-001';
+      currentFolio = data.currentFolio || 'F-01';
+      currentFolioMonth = String(data.currentFolioMonth || '');
       // Compatibilidad: respaldos generados antes de esta corrección no
       // traen tombstones; en ese caso simplemente se parte de listas vacías.
       deletedProducts = Array.isArray(data.deletedProducts) ? data.deletedProducts : [];
@@ -9281,6 +9360,7 @@ function importBackup(input) {
       await idbSetMeta('valesManuales', valesManuales);
       await idbSetMeta('valesInventario', valesInventario);
       await idbSetMeta('folio', currentFolio);
+      try { await idbSetMeta('folio_month', currentFolioMonth); ensureFolioMonth(); } catch (e) {}
       await idbSetMeta('db_seeded', true);
       await idbSetMeta('catalog_reset_3_0_6', true);
       await broadcastFullSync();

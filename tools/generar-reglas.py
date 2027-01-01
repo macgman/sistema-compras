@@ -107,6 +107,9 @@ FOLIO_SEQ = ("newData.isNumber() && (!data.exists() || newData.val() >= data.val
              "root.child('compraPro/shared').child($room).child('folio/sequenceRevision').val())))")
 FOLIO_REV = ("newData.isNumber() && (!data.exists() || newData.val() >= data.val()) && root.child('compraPro/shared').child($room).child('folio/state/revision').exists() && "
              "newData.val() <= root.child('compraPro/shared').child($room).child('folio/state/revision').val()")
+# Folio mensual: mismo candado que el contador general, pero dentro de meses/$mes.
+FOLIO_SEQ_MES = FOLIO_SEQ.replace("'folio/state/", "'folio/meses/' + $mes + '/state/").replace("'folio/sequenceRevision'", "'folio/meses/' + $mes + '/sequenceRevision'")
+FOLIO_REV_MES = FOLIO_REV.replace("'folio/state/", "'folio/meses/' + $mes + '/state/")
 SHARED = ROOM + " && auth.token.almacen != null"
 
 rules = {'rules': {
@@ -126,6 +129,10 @@ rules = {'rules': {
         '.write': w(SHARED, FOLIO),
         'sequence': {'.validate': FOLIO_SEQ},
         'sequenceRevision': {'.validate': FOLIO_REV},
+        'meses': {'$mes': {
+            'sequence': {'.validate': FOLIO_SEQ_MES},
+            'sequenceRevision': {'.validate': FOLIO_REV_MES},
+        }},
     }}},
     'permStamp': {'$room': {
         '.read': "auth != null && auth.token.room === $room",
