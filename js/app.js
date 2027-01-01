@@ -3487,13 +3487,43 @@ function onVentasMaterialPeriodChange() {
   renderVentasMaterial();
 }
 
-function getVentasMaterialData() {
+// ===== Años cerrados (archivo) en reportes: solo consulta =====
+function archivoSync(desde, hasta) { try { return typeof window.compraArchivoSync === 'function' ? window.compraArchivoSync(desde || '', hasta || '') : null; } catch (e) { return null; } }
+async function archivoCargar(desde, hasta) { try { return typeof window.compraArchivoCargar === 'function' ? await window.compraArchivoCargar(desde || '', hasta || '') : null; } catch (e) { return null; } }
+function sinDuplicados(lista) { const vistos = new Set(); return lista.filter(x => { if (!x) return false; const k = String(x.id); if (vistos.has(k)) return false; vistos.add(k); return true; }); }
+function notaArchivo(idAntesDe, id, info) {
+  let ref = document.getElementById(idAntesDe); if (!ref) return;
+  if (ref.tagName === 'TBODY') ref = ref.closest('.table-wrap') || ref.closest('table') || ref;
+  if (!ref.parentNode) return;
+  let el = document.getElementById(id);
+  if (!el) { el = document.createElement('div'); el.id = id; el.className = 'arch-note'; el.style.cssText = 'font-size:.82rem;color:var(--text-light,#64748b);margin:0 0 10px;display:flex;gap:6px;align-items:center'; ref.parentNode.insertBefore(el, ref); }
+  const txt = typeof window.compraArchivoNota === 'function' ? window.compraArchivoNota(info) : '';
+  el.innerHTML = txt; el.style.display = txt ? 'flex' : 'none';
+}
+document.addEventListener('compra-archivo-listo', () => {
+  const visible = (name) => document.getElementById('section-' + name)?.style.display === 'block';
+  try { if (visible('ventas-material')) renderVentasMaterial(); } catch (e) {}
+  try { if (visible('kardex')) renderKardex(); } catch (e) {}
+  try { if (visible('movimientos')) renderMovimientos(); } catch (e) {}
+  try { if (visible('dashboard')) renderDashboard(); } catch (e) {}
+  try { if (document.getElementById('modal-reportes')?.classList.contains('open') && typeof updateReportPreview === 'function') updateReportPreview(); } catch (e) {}
+  try { if (document.getElementById('f361-date') && document.getElementById('f361-date').closest('.modal-overlay')?.classList.contains('open')) updateF361BatchPreview(); } catch (e) {}
+  try { if (document.getElementById('wr-charts') && typeof window.wrCharts === 'function') window.wrCharts(); } catch (e) {}
+});
+// La etiqueta "Año Actual" siempre con el año en curso
+document.addEventListener('DOMContentLoaded', () => {
+  document.querySelectorAll('option[value="current-year"]').forEach(o => { o.textContent = o.textContent.replace(/\(\d{4}\)/, '(' + new Date().getFullYear() + ')'); });
+});
+
+function getVentasMaterialData(arch) {
   const pid = document.getElementById('vm-product-select')?.value || 'all';
   const fromDate = (document.getElementById('vm-date-from')?.value || '').trim();
   const toDate = (document.getElementById('vm-date-to')?.value || '').trim();
 
   const lines = [];
-  ventas.forEach(v => {
+  const info = arch || archivoSync(fromDate, toDate);
+  const lista = sinDuplicados([...(Array.isArray(ventas) ? ventas : []), ...((info && info.ventas) || [])]);
+  lista.forEach(v => {
     const vDate = normalizeISODate(v.fecha) || v.fecha || '';
     if (fromDate && vDate < fromDate) return;
     if (toDate && vDate > toDate) return;
@@ -3549,7 +3579,9 @@ function renderVentasMaterial() {
   const badge = document.getElementById('vm-badge-clave');
   if (badge) badge.textContent = prod ? `${prod.clave} | Stock: ${prod.cantidad}` : 'GENERAL';
 
-  const lines = getVentasMaterialData();
+  const vmInfo = archivoSync((document.getElementById('vm-date-from')?.value || '').trim(), (document.getElementById('vm-date-to')?.value || '').trim());
+  notaArchivo('vm-kpi-grid', 'vm-arch-note', vmInfo);
+  const lines = getVentasMaterialData(vmInfo);
   const totalPiezas = lines.reduce((s, l) => s + l.cantidad, 0);
   const totalImporte = lines.reduce((s, l) => s + l.total, 0);
   const totalFolios = new Set(lines.map(l => l.folio)).size;
@@ -3629,7 +3661,7 @@ async function exportVentasMaterialExcel() {
   const toDate = (document.getElementById('vm-date-to')?.value || '').trim();
   const periodoTexto = (fromDate || toDate) ? `Periodo: ${fromDate || 'Inicio'} al ${toDate || 'Hoy'}` : 'Todo el Historial';
 
-  const lines = getVentasMaterialData();
+  const lines = getVentasMaterialData(await archivoCargar(fromDate, toDate));
   if (!lines.length) {
     showToast('No hay datos para exportar en este periodo', 'error');
     return;
@@ -4898,7 +4930,9 @@ function renderMovimientos() {
   const f = document.getElementById('mov-type-filter').value;
   const sortMode = document.getElementById('mov-sort')?.value || 'reciente';
 
-  const filtered = movimientos.filter(m => {
+  const movInfo = archivoSync('', '');
+  notaArchivo('mov-tbody', 'mov-arch-note', movInfo);
+  const filtered = sinDuplicados([...movimientos, ...((movInfo && movInfo.movimientos) || [])]).filter(m => {
     const cliente = getMovimientoCliente(m);
     const folio = getMovimientoFolio(m);
     const tipo = getMovementTypeLabel(m.type);
@@ -4931,10 +4965,10 @@ function renderMovimientos() {
         <td><strong>${esc(cliente || '—')}</strong>${folio ? `<br><small style="color:#64748b">${refLabel}: ${esc(folio)}</small>` : ''}</td>
         <td style="font-weight:700;">${Number(m.qty) ? m.qty : '—'}</td>
         <td><small style="font-weight:700; color:#064e3b;">${esc(m.user || 'Sistema')}</small></td>
-        <td data-permission="movements.edit"><div style="display:flex; gap:5px;">
+        <td data-permission="movements.edit">${m._archivo ? `<small title="Año cerrado: solo consulta" style="color:#475569;font-weight:700;white-space:nowrap"><i class="fas fa-box-archive"></i> ${esc(m._archivo)}</small>` : `<div style="display:flex; gap:5px;">
           <button class="btn btn-outline btn-sm" onclick="openMovModal('${m.id}')"><i class="fas fa-eye"></i></button>
           <button class="btn btn-danger btn-sm" onclick="deleteMov('${m.id}')"><i class="fas fa-trash"></i></button>
-        </div></td>
+        </div>`}</td>
       </tr>
     `;
   }).join('');
@@ -5282,17 +5316,18 @@ function moneyKardex(value) {
   return '$' + (Number(value) || 0).toLocaleString('es-MX', {minimumFractionDigits:2, maximumFractionDigits:2});
 }
 
-function getKardexRows(running) {
+function getKardexRows(running, arch) {
   const run = running || computeAllKardexStates(true).running;
   const byId = new Map(products.map(p => [String(p.id), p]));
-  return movimientos.filter(m => m && m.kardexVersion === 1).map(m => {
+  const delArchivo = ((arch && arch.movimientos) || []).filter(m => m && m.kardexVersion === 1);
+  return sinDuplicados([...movimientos.filter(m => m && m.kardexVersion === 1), ...delArchivo]).map(m => {
     const p = byId.get(String(m.productId));
     const r = run.get(String(m.id));
     // Saldo y costo recalculados con TODOS los movimientos ya sincronizados;
     // el valor guardado al momento del movimiento solo veía los de esa PC.
     // Clave y descripción vigentes del material para que el buscador los encuentre.
     const extra = { _product: p || null, clave: m.clave || (p && p.clave) || '', desc: m.desc || (p && p.descripcion) || '' };
-    return r ? {...m, ...r, ...extra} : {...m, ...extra};
+    return (r && !m._archivo) ? {...m, ...r, ...extra} : {...m, ...extra};
   });
 }
 
@@ -5411,7 +5446,9 @@ function renderKardex() {
   reconcileStockWithKardex();
   renderStockConciliation();
   const { states, running } = computeAllKardexStates(true);
-  const allRows = getKardexRows(running);
+  const kxInfo = archivoSync(from, to);
+  notaArchivo('kardex-tbody', 'kardex-arch-note', kxInfo);
+  const allRows = getKardexRows(running, kxInfo);
   const match = q ? kardexMatchProducts(q) : { list: [], fuzzy: false };
   const matchedIds = new Set(match.list.map(p => String(p.id)));
   const words = q ? q.split(/\s+/).filter(Boolean) : [];
@@ -5454,7 +5491,7 @@ function renderKardex() {
     const ajuste = /AJUSTE|CONCILIACION|CARGA_EXCEL|CORRECCION|ANULACION|CANCELACION/.test(String(m.kardexSource || ''));
     return `<tr>
       <td class="kx-date">${fecha}<span class="kx-user" title="${esc(m.user || 'Sistema')}">${esc(m.user || 'Sistema')}</span></td>
-      <td class="kx-folio"><b>${esc(getMovimientoFolio(m) || 'S/R')}</b>${m.cliente ? `<small>${esc(m.cliente)}</small>`:''}</td>
+      <td class="kx-folio"><b>${esc(getMovimientoFolio(m) || 'S/R')}</b>${m.cliente ? `<small>${esc(m.cliente)}</small>`:''}${m._archivo ? `<small class="kx-arch" title="Año cerrado: solo consulta" style="color:#475569;font-weight:700"><i class="fas fa-box-archive"></i> ${esc(m._archivo)}</small>` : ''}</td>
       <td><span class="clave-cell">${esc(m.clave || '')}</span></td>
       <td class="kx-mat">${esc(m.desc || '')}${m.note ? `<small title="${esc(m.note)}">${esc(m.note)}</small>` : ''}${typeof window.cadKxLine === 'function' ? window.cadKxLine(m) : ''}</td>
       <td class="kx-num">${mov}<small class="kx-tipo ${tipo === 'ENTRADA' ? 'in' : 'out'}">${ajuste ? 'Ajuste' : (tipo === 'ENTRADA' ? 'Entrada' : 'Salida')}</small></td>
@@ -5523,7 +5560,7 @@ async function saveKardexAdjustment() {
 
 async function exportKardexExcel() {
   if (!requirePermission('reports.export')) return;
-  const rows = getKardexRows().sort((a,b)=>(a.kardexTimestamp||0)-(b.kardexTimestamp||0));
+  const rows = getKardexRows(null, await archivoCargar(document.getElementById('kardex-from')?.value || '', document.getElementById('kardex-to')?.value || '')).sort((a,b)=>(a.kardexTimestamp||0)-(b.kardexTimestamp||0));
   const detailRows = rows.map(m => [m.date,m.folio,m.type,m.clave,m.desc,m.qty,m.unitCost,m.totalCost,m.balanceAfter,m.averageCostAfter,m.inventoryValueAfter,m.user,m.note]);
   const kStates = computeAllKardexStates(false).states;
   const stockRows = products.map(p => { const st=kStates.get(String(p.id)) || {quantity:0,averageCost:0,value:0}; return [p.clave,p.descripcion,p.unidad,st.quantity,st.averageCost,st.value,p.kardexOpeningDate || '']; });
@@ -5535,7 +5572,7 @@ async function exportKardexExcel() {
 
 function printKardex() {
   if (!requirePermission('reports.export')) return;
-  const rows = getKardexRows().sort((a,b)=>(a.kardexTimestamp||0)-(b.kardexTimestamp||0));
+  const rows = getKardexRows(null, archivoSync(document.getElementById('kardex-from')?.value || '', document.getElementById('kardex-to')?.value || '')).sort((a,b)=>(a.kardexTimestamp||0)-(b.kardexTimestamp||0));
   const win = window.open('', '_blank');
   if (!win) { showToast('Permita las ventanas emergentes para imprimir el Kardex','error'); return; }
   const body = rows.map(m=>`<tr><td>${esc(m.date)}</td><td>${esc(m.folio||'')}</td><td>${esc(m.type)}</td><td>${esc(m.clave)}</td><td>${esc(m.desc)}</td><td>${m.qty}</td><td>${moneyKardex(m.unitCost)}</td><td>${m.balanceAfter}</td><td>${moneyKardex(m.averageCostAfter)}</td><td>${moneyKardex(m.inventoryValueAfter)}</td></tr>`).join('');
@@ -5986,15 +6023,25 @@ function f361LatestVentaDate() {
   return dates.length ? dates[dates.length - 1] : todayISO();
 }
 
+// Antes de imprimir por lote: si el día o mes elegido es de un año cerrado, se lee del archivo.
+async function f361CargarArchivo() {
+  const mode = document.getElementById('f361-period-mode')?.value || 'day';
+  const per = mode === 'month' ? (document.getElementById('f361-month')?.value || todayISO().slice(0,7)) : (document.getElementById('f361-date')?.value || todayISO());
+  return archivoCargar(mode === 'month' ? per + '-01' : per, mode === 'month' ? per + '-31' : per);
+}
+window.f361CargarArchivo = f361CargarArchivo;
 function f361GetSelectedVentas() {
   const mode = document.getElementById('f361-period-mode')?.value || 'day';
+  const per = mode === 'month' ? (document.getElementById('f361-month')?.value || todayISO().slice(0,7)) : (document.getElementById('f361-date')?.value || todayISO());
+  const ar = archivoSync(mode === 'month' ? per + '-01' : per, mode === 'month' ? per + '-31' : per);
+  const lista = sinDuplicados([...(Array.isArray(ventas) ? ventas : []), ...((ar && ar.ventas) || [])]);
   if (mode === 'month') {
     const ym = document.getElementById('f361-month')?.value || todayISO().slice(0,7);
-    return ventas.filter(v => f361VentaDateKey(v).slice(0,7) === ym)
+    return lista.filter(v => f361VentaDateKey(v).slice(0,7) === ym)
       .sort((a,b) => f361VentaDateKey(a).localeCompare(f361VentaDateKey(b)) || String(a.folio).localeCompare(String(b.folio),'es',{numeric:true}));
   }
   const date = document.getElementById('f361-date')?.value || todayISO();
-  return ventas.filter(v => f361VentaDateKey(v) === date)
+  return lista.filter(v => f361VentaDateKey(v) === date)
     .sort((a,b) => String(a.folio).localeCompare(String(b.folio),'es',{numeric:true}));
 }
 
@@ -6648,7 +6695,7 @@ function buildF361LegacyExcel(v) {
   <h2>COMPRA Pro</h2>
   <h3>Mario Alberto Chable García</h3>
   <p>Lic. en Informática · Desarrollador de software</p>
-  <span class="dev-version">VERSIÓN 3.6.1 · 2026</span>
+  <span class="dev-version">VERSIÓN 3.6.2 · 2026</span>
   <div class="dev-feature-grid">
     <span>📦 Inventario</span>
     <span>🧾 Compras</span>
@@ -6933,6 +6980,7 @@ async function exportCurrentVentaF361() {
 
 async function exportF361Batch() {
   if (!requirePermission('folios.print', 'No tienes permiso para imprimir folios.')) return;
+  await f361CargarArchivo();
   const list=f361GetSelectedVentas();
   if(!list.length){
     const mode=document.getElementById('f361-period-mode')?.value || 'day';
@@ -8914,12 +8962,14 @@ function dateInReportRange(value, range = reportDateRange()) {
   return true;
 }
 
-function getReportVentas(range = reportDateRange()) {
-  return (Array.isArray(ventas) ? ventas : []).filter(v => dateInReportRange(v.fecha, range));
+function getReportVentas(range = reportDateRange(), arch) {
+  const info = arch || archivoSync(range.from, range.to);
+  return sinDuplicados([...(Array.isArray(ventas) ? ventas : []), ...((info && info.ventas) || [])]).filter(v => dateInReportRange(v.fecha, range));
 }
 
-function getReportEntradas(range = reportDateRange()) {
-  return (Array.isArray(movimientos) ? movimientos : []).filter(m =>
+function getReportEntradas(range = reportDateRange(), arch) {
+  const info = arch || archivoSync(range.from, range.to);
+  return sinDuplicados([...(Array.isArray(movimientos) ? movimientos : []), ...((info && info.movimientos) || [])]).filter(m =>
     getMovementTypeLabel(m.type) === 'ENTRADA' && dateInReportRange(m.fecha_factura || m.date, range)
   );
 }
@@ -9168,8 +9218,9 @@ async function exportSelectedReport() {
   }
 
   sanitizeStoredData();
-  const selectedVentas = getReportVentas(range);
-  const selectedEntries = getReportEntradas(range);
+  const repInfo = await archivoCargar(range.from, range.to);
+  const selectedVentas = getReportVentas(range, repInfo);
+  const selectedEntries = getReportEntradas(range, repInfo);
   const zeroProducts = products.filter(p => Number(p.cantidad) <= 0).sort((a,b) => normSortText(a.descripcion).localeCompare(normSortText(b.descripcion),'es'));
   const criticalProducts = products.filter(p => Number(p.cantidad) > 0 && Number(p.cantidad) <= 5).sort((a,b) => Number(a.cantidad)-Number(b.cantidad));
   const stamp = todayISO().replace(/-/g, '');

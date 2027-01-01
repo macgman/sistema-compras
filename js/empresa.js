@@ -248,6 +248,7 @@
     window.exportF361Batch = async function () {
       if (window.empresaUsaF361()) return origBatch.apply(this, arguments);
       if (typeof requirePermission === 'function' && !requirePermission('folios.print', 'No tienes permiso para imprimir folios.')) return;
+      if (typeof window.f361CargarArchivo === 'function') { try { await window.f361CargarArchivo(); } catch (e) {} }
       var list = typeof f361GetSelectedVentas === 'function' ? f361GetSelectedVentas() : [];
       if (!list.length) { toast('No hay ventas en el periodo seleccionado.', 'warning'); return; }
       var t = await preguntar(); if (t === 'cancel') return;

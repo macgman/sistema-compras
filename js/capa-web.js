@@ -112,8 +112,13 @@ var dashMode='month',dashDay=new Date().toISOString().slice(0,10),dashMonth=new 
 function dashFilter(list){return list.filter(function(v){var d=dateKey(v.fecha||v.fecha_factura||v.createdAt&&new Date(v.createdAt).toISOString());return dashMode==='all'||(dashMode==='day'?d===dashDay:ym(d)===dashMonth)})}
 function setDashMode(mode){dashMode=mode;charts()}
 function charts(){var host=$('#stats-grid');if(!host)return;var c=$('#wr-charts');if(!c){c=document.createElement('div');c.id='wr-charts';host.parentNode.insertBefore(c,host.nextSibling)}
-  var V=typeof ventas!=='undefined'?ventas:[],P=typeof products!=='undefined'?products:[],M=typeof movimientos!=='undefined'?movimientos:[],F=dashFilter(V),FM=dashFilter(M);
+  var V=typeof ventas!=='undefined'?ventas:[],P=typeof products!=='undefined'?products:[],M=typeof movimientos!=='undefined'?movimientos:[];
   var mes=['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'],now=new Date(),keys=[],tot={};
+  /* años cerrados (archivo): el periodo elegido o los últimos 6 meses */
+  var d6=new Date(now.getFullYear(),now.getMonth()-5,1),desde=dashMode==='all'?'':(dashMode==='day'?dashDay:(dashMonth<d6.toISOString().slice(0,7)?dashMonth:d6.toISOString().slice(0,7))+'-01');
+  var AR=typeof window.compraArchivoSync==='function'?window.compraArchivoSync(desde,''):null;
+  if(AR&&(AR.ventas.length||AR.movimientos.length)){V=V.concat(AR.ventas);M=M.concat(AR.movimientos)}
+  var F=dashFilter(V),FM=dashFilter(M);
   for(var k=5;k>=0;k--){var d=new Date(now.getFullYear(),now.getMonth()-k,1),key=d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2);keys.push(key);tot[key]=0}
   V.forEach(function(v){var key=ym(v.fecha);if(key in tot)tot[key]+=Number(v.total)||0});
   var hoy=F.length, cnt=F.length, total=F.reduce(function(a,v){return a+(Number(v.total)||0)},0);

@@ -597,6 +597,7 @@
         if (i2 >= 0) hv.cache[y].recs[i2] = Object.assign({}, nuevo, { _alm: rec._alm, _col: rec._col, _anio: y });
         if (st.anio === y && st.data && st.data[rec._col]) { var i3 = st.data[rec._col].findIndex(function (x) { return String(x.id) === String(old.id); }); if (i3 >= 0) st.data[rec._col][i3] = nuevo; }
         close();
+        if (window.compraArchivoOlvidar) window.compraArchivoOlvidar();
         T((isVale ? 'Vale ' : 'Venta ') + old.folio + ' de ' + y + ' corregido' + (ajustes.length ? '; el inventario se ajustó hoy con su movimiento de Kardex.' : '.'), 'success');
         try { if (window.compraHvArchivoActivo()) window.compraHvArchivoRender(); } catch (e) {}
         try { if (document.getElementById('section-archivo') && document.getElementById('section-archivo').style.display !== 'none') render(); } catch (e) {}
@@ -617,7 +618,78 @@
   };
   /* Al cerrar un año se vuelve a leer la lista de años */
   var origCerrar = cerrarAnio;
-  window.compraCerrarAnio = async function (a) { await origCerrar(a); hv.years = null; hv.cache = {}; hvLoadYears(); };
+  window.compraCerrarAnio = async function (a) { await origCerrar(a); hv.years = null; hv.cache = {}; if (window.compraArchivoOlvidar) window.compraArchivoOlvidar(); hvLoadYears(); };
+
+  /* =============================================================
+     LECTURA DEL ARCHIVO PARA REPORTES (solo consulta)
+     Ventas por material, Kardex, Movimientos, Dashboard y los Excel
+     incluyen los años cerrados del almacén activo cuando el periodo
+     elegido los abarca. Cada año se descarga una vez y queda en memoria.
+     · compraArchivoSync(desde, hasta) → lo que ya está cargado (y pide lo que falta;
+       al llegar avisa con el evento «compra-archivo-listo»).
+     · compraArchivoCargar(desde, hasta) → espera a que todo esté cargado (para exportar).
+     ============================================================= */
+  var arx = { idx: {}, idxP: {}, data: {}, dataP: {} };
+  function arxYearsFor(a, desde, hasta) {
+    var c = window.compraCorte ? window.compraCorte() : { hasta: 0, info: null };
+    if (!c || !c.hasta) return [];
+    var ultimo = (c.info && Number(c.info.anio)) || (new Date(c.hasta).getFullYear() - 1);
+    var ys = (arx.idx[a] || []).filter(function (y) { return y <= ultimo; });
+    return ys.filter(function (y) { return (!desde || desde <= y + '-12-31') && (!hasta || hasta >= y + '-01-01'); });
+  }
+  function arxAvisar() { try { document.dispatchEvent(new CustomEvent('compra-archivo-listo')); } catch (e) {} }
+  function arxLoadIdx(a) {
+    if (arx.idxP[a]) return arx.idxP[a];
+    arx.idxP[a] = (async function () {
+      var r = await fbWithTimeout(firebaseDB.ref(archBaseFor(a) + '/indice').once('value'), 15000);
+      if (r && r.__timeout) throw new Error('tiempo de espera');
+      var v = r.val() || {};
+      arx.idx[a] = Object.keys(v).filter(function (y) { return /^\d{4}$/.test(y); }).map(Number).sort();
+    })().catch(function (e) { delete arx.idxP[a]; throw e; });
+    return arx.idxP[a];
+  }
+  function arxLoadYear(a, y) {
+    var k = a + '|' + y;
+    if (arx.dataP[k]) return arx.dataP[k];
+    arx.dataP[k] = (async function () {
+      var r = await fbWithTimeout(firebaseDB.ref(archBaseFor(a) + '/' + y).once('value'), 90000);
+      if (r && r.__timeout) throw new Error('tiempo de espera');
+      var v = r.val() || {}, tag = function (x) { return Object.assign({}, x, { _archivo: y }); };
+      arx.data[k] = { ventas: list(v.ventas).map(tag), valesManuales: list(v.valesManuales).map(tag), movimientos: list(v.movimientos).map(tag) };
+    })().catch(function (e) { delete arx.dataP[k]; throw e; });
+    return arx.dataP[k];
+  }
+  function archBaseFor(a) { return a === 'ALM1' ? 'compraPro/ext/' + room() + '/archivo' : 'compraPro/almacenes/' + room() + '/' + a + '/archivo'; }
+  window.compraArchivoSync = function (desde, hasta) {
+    var a = alm(), out = { ventas: [], valesManuales: [], movimientos: [], years: [], pending: false, offline: false };
+    var c = window.compraCorte ? window.compraCorte() : { hasta: 0 };
+    if (!c || !c.hasta) return out;                                // sin cierre: nada archivado
+    if (desde && desde >= isoDate(c.hasta)) return out;             // el periodo es solo del año abierto
+    if (!isOnline() || typeof firebaseDB === 'undefined' || !firebaseDB) { out.offline = true; return out; }
+    if (!arx.idx[a]) { out.pending = true; arxLoadIdx(a).then(arxAvisar).catch(function () {}); return out; }
+    arxYearsFor(a, desde, hasta).forEach(function (y) {
+      var d = arx.data[a + '|' + y];
+      if (d) { out.years.push(y); out.ventas = out.ventas.concat(d.ventas); out.valesManuales = out.valesManuales.concat(d.valesManuales); out.movimientos = out.movimientos.concat(d.movimientos); }
+      else { out.pending = true; arxLoadYear(a, y).then(arxAvisar).catch(function (e) { console.warn('[ARCHIVO] ' + y + ':', e && e.message); }); }
+    });
+    return out;
+  };
+  window.compraArchivoCargar = async function (desde, hasta) {
+    var a = alm(), c = window.compraCorte ? window.compraCorte() : { hasta: 0 };
+    if (!c || !c.hasta || (desde && desde >= isoDate(c.hasta))) return window.compraArchivoSync(desde, hasta);
+    if (!isOnline()) { var o = window.compraArchivoSync(desde, hasta); o.offline = true; return o; }
+    try { await arxLoadIdx(a); await Promise.all(arxYearsFor(a, desde, hasta).map(function (y) { return arxLoadYear(a, y); })); } catch (e) { console.warn('[ARCHIVO]', e && e.message); }
+    return window.compraArchivoSync(desde, hasta);
+  };
+  /* Aviso corto para las pantallas: qué años cerrados se incluyeron */
+  window.compraArchivoNota = function (info) {
+    if (!info) return '';
+    if (info.pending) return '<i class="fas fa-spinner fa-spin"></i> Cargando años cerrados del archivo…';
+    if (info.offline) { var c = window.compraCorte ? window.compraCorte() : {}; return c && c.hasta ? '<i class="fas fa-wifi"></i> Sin internet: solo se muestra desde el cierre (' + fmtDate(c.hasta) + '). Los años cerrados se consultan con conexión.' : ''; }
+    return info.years.length ? '<i class="fas fa-box-archive"></i> Incluye el archivo de ' + info.years.join(', ') + ' (año cerrado · solo consulta).' : '';
+  };
+  /* Cambio de almacén o un cierre nuevo: se vuelve a leer */
+  window.compraArchivoOlvidar = function () { arx = { idx: {}, idxP: {}, data: {}, dataP: {} }; };
 
   mkUI();
   var oRole = window.applyUserRole;

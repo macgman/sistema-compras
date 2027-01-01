@@ -138,7 +138,10 @@ function dash() {
   /* salidas por mes (piezas), últimos 6 */
   var mes = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'], now = new Date(), keys = [], tot = {};
   for (var k = 5; k >= 0; k--) { var d = new Date(now.getFullYear(), now.getMonth() - k, 1), key = d.getFullYear() + '-' + pad(d.getMonth() + 1); keys.push(key); tot[key] = 0; }
-  mv.forEach(function (m) { if (!isOut(m) || /CORRECCION|ANULACION|CANCELACION/.test(String(m.kardexSource || ''))) return; var key = movDay(m).slice(0, 7); if (key in tot) tot[key] += Number(m.qty) || 0; });
+  /* meses de un año ya cerrado: se toman del archivo (solo consulta) */
+  var arch = typeof window.compraArchivoSync === 'function' ? window.compraArchivoSync(keys[0] + '-01', '') : null;
+  var mvG = arch && arch.movimientos && arch.movimientos.length ? mv.concat(arch.movimientos) : mv;
+  mvG.forEach(function (m) { if (!isOut(m) || /CORRECCION|ANULACION|CANCELACION/.test(String(m.kardexSource || ''))) return; var key = movDay(m).slice(0, 7); if (key in tot) tot[key] += Number(m.qty) || 0; });
   var mx = Math.max.apply(null, keys.map(function (x) { return tot[x]; })) || 1;
   var bars = keys.some(function (x) { return tot[x] > 0; })
     ? '<div class="wx-bars">' + keys.map(function (x) { return '<div title="' + num(tot[x]) + ' piezas"><b>' + (tot[x] ? num(tot[x]) : '') + '</b><i style="height:' + Math.round(tot[x] / mx * 100) + '%"></i>' + mes[+x.slice(5) - 1] + '</div>'; }).join('') + '</div>'
@@ -213,11 +216,14 @@ function spark(list, cur) {
   return '<svg class="wx-spark" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none"><path d="' + d + ' L' + w + ' ' + h + ' L0 ' + h + 'Z" fill="rgba(5,150,105,.12)"/><path d="' + d + '" fill="none" stroke="#059669" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>';
 }
 function canHist() { return can('movements.view') || can('kardex.view') || can('movements.edit') || can('kardex.adjust'); }
-window.wrHistorial = function (pid) {
+window.wrHistorial = async function (pid) {
   if (!canHist()) { T('No tienes permiso para consultar el historial de movimientos.', 'error'); return; }
   var p = P().filter(function (x) { return String(x.id) === String(pid); })[0];
   if (!p) { T('Material no encontrado', 'error'); return; }
-  var list = MV().filter(function (m) { return String(m.productId) === String(p.id); }).sort(function (a, b) { return movTime(b) - movTime(a); });
+  /* años cerrados: se leen del archivo (solo consulta) */
+  var arch = typeof window.compraArchivoCargar === 'function' ? await window.compraArchivoCargar('', '') : null;
+  var seen = {}, todos = MV().concat((arch && arch.movimientos) || []).filter(function (m) { var k = String(m && m.id); if (!m || seen[k]) return false; seen[k] = 1; return true; });
+  var list = todos.filter(function (m) { return String(m.productId) === String(p.id); }).sort(function (a, b) { return movTime(b) - movTime(a); });
   var tin = 0, tout = 0, lastIn = null, lastOut = null;
   list.forEach(function (m) { var q = Number(m.qty) || 0; if (isIn(m)) { tin += q; if (!lastIn) lastIn = m; } else if (isOut(m)) { tout += q; if (!lastOut) lastOut = m; } });
   var when = function (m) { var t = movTime(m); return t ? new Date(t).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' }) : (m.date || m.fecha_factura || ''); };
